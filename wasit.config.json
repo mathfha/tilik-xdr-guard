@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "service": {
+    "start": "npm start",
+    "ready": {
+      "url": "http://127.0.0.1:4413/health",
+      "timeoutSeconds": 60
+    }
+  },
+  "defaultEnvironment": "testnet",
+  "environments": {
+    "testnet": {
+      "baseUrl": "http://127.0.0.1:4413",
+      "network": "stellar:testnet",
+      "operatedByMe": true,
+      "pinned": {
+        "payTo": "GD22JNF74I5CBUHMIBGCBPEXT7F2PBBOGO2TBXIKRECONCX23ZIOXLSI",
+        "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+      }
+    },
+    "mainnet": {
+      "baseUrl": "http://127.0.0.1:4414",
+      "network": "stellar:pubnet",
+      "operatedByMe": true,
+      "rpcUrl": "https://mainnet.sorobanrpc.com",
+      "maxRunUsd": 1,
+      "pinned": {
+        "payTo": "GDQUVW25RTNSHI7XMJQFFQIWZD7NKKUBARUQV375BDCK7VNMAGHWYJ5I",
+        "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+      }
+    }
+  },
+  "endpoints": [
+    {
+      "name": "audit-xdr",
+      "protocol": "x402",
+      "path": "/audit-xdr",
+      "method": "POST",
+      "body": {
+        "xdr": "AAAAAgAAAACJmyhA7VY2xW3cXxSyOXX3nxuiOI0mlOTFbs3dyWDl7wAAA+gAAAAAAAAAZQAAAAEAAAAAAAAAAAAAAABw29iAAAAAAQAAAAp4NDAyLWd1YXJkAAAAAAABAAAAAAAAAAEAAAAARkrT28ebM6YQyhVZi1ttlwq/dk6ijTpyTNuHIMgUp+EAAAAAAAAAAAX14QAAAAAAAAAAAA=="
+      },
+      "reject": {
+        "body": {
+          "note": "missing xdr field"
+        },
+        "note": "a body without a valid Stellar XDR must be refused"
+      }
+    }
+  ]
+}

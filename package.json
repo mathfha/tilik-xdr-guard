@@ -1,0 +1,23 @@
+{
+  "name": "tilik-xdr-guard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tilik: pre-sign Stellar XDR firewall for AI agents, paid per call over x402.",
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:template": "node --test test/template/*.test.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "16.4.1",
+    "@x402/core": "2.31.0",
+    "@x402/express": "2.31.0",
+    "@x402/stellar": "2.31.0",
+    "express": "5.3.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

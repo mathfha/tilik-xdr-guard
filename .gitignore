@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+*.key
+*.pem
+wasit-report*.json
+ledgers/
+testnet-run.txt
+mainnet-read-only.txt
+mainnet-run.txt
+.DS_Store
