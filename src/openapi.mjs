@@ -1,20 +1,26 @@
-// OpenAPI 3.1.0 discovery document for Tilik so autonomous AI agents can discover endpoint schema & x402 pricing.
+// OpenAPI 3.1.0 discovery document for Tilik v2 so autonomous AI agents can discover schema & x402 pricing.
 import { USDC_SAC } from "./audit-xdr.mjs";
 
 export function buildOpenApiSpec({ network, payTo, price, route, lifetimeSeconds }) {
   return {
     openapi: "3.1.0",
     info: {
-      title: "Tilik — Pre-Sign XDR Firewall for AI Agents on Stellar",
-      version: "0.1.0",
+      title: "Tilik v2 — Live Soroban Simulator & Pre-Sign XDR Firewall for AI Agents on Stellar",
+      version: "2.0.0",
       description:
-        "Decode and security-audit Stellar TransactionEnvelope XDRs (classic, FeeBump, and Soroban/x402 USDC SAC transfers) before an AI agent signs them. Paid per call via x402 on Stellar.",
+        "Blowfish-style pre-sign firewall for Stellar AI agents. Simulates Soroban transactions live via Soroban RPC to predict exact balance diffs and reverts, inspects counterparties on Horizon, and enforces agent policies for $0.01 USDC per call over x402.",
     },
     paths: {
       "/": {
         get: {
-          summary: "Service discovery card (free)",
-          responses: { "200": { description: "Machine-readable service overview and x402 pricing metadata." } },
+          summary: "Interactive Web Playground (HTML) or agent discovery card (JSON)",
+          responses: { "200": { description: "Interactive security playground for browsers; machine-readable x402 discovery card for JSON clients." } },
+        },
+      },
+      "/agent.json": {
+        get: {
+          summary: "Machine-readable agent discovery card (free, always JSON)",
+          responses: { "200": { description: "x402 endpoint metadata and pricing." } },
         },
       },
       "/health": {
@@ -31,7 +37,7 @@ export function buildOpenApiSpec({ network, payTo, price, route, lifetimeSeconds
       },
       [route]: {
         post: {
-          summary: "Audit a Stellar TransactionEnvelope XDR before signing ($0.01 USDC via x402)",
+          summary: "Simulate & security-audit a Stellar TransactionEnvelope XDR before signing ($0.01 USDC via x402)",
           "x-payment-info": {
             protocol: "x402",
             scheme: "exact",
@@ -53,11 +59,21 @@ export function buildOpenApiSpec({ network, payTo, price, route, lifetimeSeconds
                     targetNetwork: {
                       type: "string",
                       enum: ["testnet", "pubnet", "stellar:testnet", "stellar:pubnet"],
-                      description: "Optional Stellar network context for hash & official USDC SAC verification.",
+                      description: "Optional Stellar network context for simulation, Horizon lookup, and official USDC SAC checks.",
+                    },
+                    simulate: {
+                      type: "boolean",
+                      default: true,
+                      description: "Run live Soroban RPC simulation and Horizon counterparty lookup (default true).",
+                    },
+                    requireLiveSimulation: {
+                      type: "boolean",
+                      default: false,
+                      description: "If true, return HTTP 502 (without settling) when Soroban RPC is unreachable.",
                     },
                     policy: {
                       type: "object",
-                      description: "Optional deterministic agent guardrails evaluated against the decoded XDR.",
+                      description: "Optional deterministic agent guardrails evaluated against both static XDR and simulated runtime transfers.",
                       properties: {
                         expectedPayTo: { type: "string", description: "Required recipient address (G... or C...)." },
                         maxAmountUsdc: { type: "number", minimum: 0, description: "Maximum allowed total USDC transfer." },
@@ -74,10 +90,14 @@ export function buildOpenApiSpec({ network, payTo, price, route, lifetimeSeconds
             },
           },
           responses: {
-            "200": { description: "Audit report with decoded operations, x402Payment inspection, findings, policyViolations, riskScore, recommendation, and plain-English explanation. Settled once." },
+            "200": {
+              description:
+                "Full pre-sign audit report including predicted balanceChanges, live Soroban simulation telemetry, Horizon counterparties, findings, policyViolations, riskScore, recommendation, and plain-English explanation. Settled once.",
+            },
             "400": { description: "Invalid XDR or invalid policy object. Payment is NOT settled (X402-11 compliant)." },
             "402": { description: "Payment Required (x402 v2 challenge in payment-required header)." },
             "413": { description: "Payload exceeds 16 KB limit. Payment is NOT settled." },
+            "502": { description: "Required live Soroban RPC unavailable. Payment is NOT settled." },
           },
         },
       },

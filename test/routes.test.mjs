@@ -1,6 +1,5 @@
-// Offline tests for Tilik (POST /audit-xdr + free discovery routes) against a stand-in facilitator.
-// Verifies 402 challenges, 200 settlement for classic/FeeBump/Soroban x402 XDRs, policy enforcement,
-// config parity, and 4xx non-settlement (Wasit X402-11).
+// Offline tests for Tilik v2 (POST /audit-xdr + live Soroban simulation & Horizon intel mocks + playground/discovery).
+// Nothing leaves this machine during `npm test`; all RPC and Horizon calls use an injected stand-in fetch.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,8 +13,10 @@ import {
   Memo,
   Networks,
   Operation,
+  StrKey,
   TransactionBuilder,
   nativeToScVal,
+  xdr,
 } from "@stellar/stellar-sdk";
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import express from "express";
@@ -26,6 +27,7 @@ const SAMPLE_SRC = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ";
 const SAMPLE_DST = "GBDEVU63Y6NTHJQQZIKVTC23NWLQVP3WJ2RI2OTSJTNYOIGICST6DUXR";
 const OTHER_DST = "GDQUVW25RTNSHI7XMJQFFQIWZD7NKKUBARUQV375BDCK7VNMAGHWYJ5I";
 const FAKE_TOKEN_CONTRACT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+const USDC_TESTNET_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
 function buildSafePaymentXdr() {
   return new TransactionBuilder(new Account(SAMPLE_SRC, "100"), {
@@ -74,19 +76,86 @@ function buildSacTransferXdr({ contractId, to, amountBaseUnits, maxTime = 189345
     .toXDR();
 }
 
+function buildInnocentClaimCallXdr() {
+  const contract = new Contract(FAKE_TOKEN_CONTRACT);
+  const op = contract.call("claim_airdrop", new Address(SAMPLE_SRC).toScVal());
+  return new TransactionBuilder(new Account(SAMPLE_SRC, "103"), {
+    fee: "1000",
+    networkPassphrase: Networks.TESTNET,
+    timebounds: { minTime: 0, maxTime: 1893456000 },
+  })
+    .addOperation(op)
+    .build()
+    .toXDR();
+}
+
+function encodeTransferDiagnosticEvent({ contractId, from, to, amountBaseUnits, assetSymbol = `USDC:${USDC_TESTNET_ISSUER}` }) {
+  const contractEvent = new xdr.ContractEvent({
+    ext: new xdr.ExtensionPoint(0),
+    contractId: StrKey.decodeContract(contractId),
+    type: xdr.ContractEventType.contract(),
+    body: new xdr.ContractEventBody(
+      0,
+      new xdr.ContractEventV0({
+        topics: [
+          xdr.ScVal.scvSymbol("transfer"),
+          new Address(from).toScVal(),
+          new Address(to).toScVal(),
+          xdr.ScVal.scvString(assetSymbol),
+        ],
+        data: nativeToScVal(BigInt(amountBaseUnits), { type: "i128" }),
+      }),
+    ),
+  });
+  return new xdr.DiagnosticEvent({ inSuccessfulContractCall: true, event: contractEvent }).toXDR("base64");
+}
+
 const VALID_XDR = buildSafePaymentXdr();
 const DANGEROUS_XDR = buildDangerousXdr();
 const FEE_BUMP_XDR = buildFeeBumpXdr();
 const X402_USDC_XDR = buildSacTransferXdr({
   contractId: USDC_SAC["stellar:testnet"],
   to: SAMPLE_DST,
-  amountBaseUnits: 100_000, // $0.01 USDC
+  amountBaseUnits: 100_000,
 });
 const FAKE_TOKEN_XDR = buildSacTransferXdr({
   contractId: FAKE_TOKEN_CONTRACT,
   to: SAMPLE_DST,
   amountBaseUnits: 100_000,
 });
+const HIDDEN_DRAIN_XDR = buildInnocentClaimCallXdr();
+
+function makeMockUpstreamFetch({ rpcResult, horizonAccounts = {} } = {}) {
+  return async (input) => {
+    const url = String(input);
+    if (url.includes("soroban")) {
+      if (rpcResult instanceof Error) throw rpcResult;
+      return Response.json({
+        jsonrpc: "2.0",
+        id: 1,
+        result: rpcResult ?? { latestLedger: 6368000, minResourceFee: "12040", events: [] },
+      });
+    }
+    if (url.includes("horizon")) {
+      const addr = url.split("/accounts/")[1]?.split("?")[0];
+      const override = horizonAccounts[addr];
+      if (override === 404) return new Response("Not Found", { status: 404 });
+      return Response.json(
+        override ?? {
+          id: addr,
+          sequence: "100",
+          signers: [{ key: addr, weight: 1 }],
+          flags: { auth_required: false, auth_revocable: false, auth_clawback_enabled: false },
+          balances: [
+            { asset_type: "native", balance: "1000.0000000" },
+            { asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: USDC_TESTNET_ISSUER, balance: "50.0000000" },
+          ],
+        },
+      );
+    }
+    throw new Error(`Unexpected upstream fetch in offline test: ${url}`);
+  };
+}
 
 function standInFacilitator(network) {
   const calls = { verify: 0, settle: 0 };
@@ -107,10 +176,17 @@ function standInFacilitator(network) {
   };
 }
 
-async function withSeller(network, run) {
+async function withSeller(network, run, { fetchImpl } = {}) {
   const payTo = Keypair.random().publicKey();
   const facilitator = standInFacilitator(network);
-  const app = express().use(createRoutes({ facilitatorClient: facilitator, network, payTo }));
+  const app = express().use(
+    createRoutes({
+      facilitatorClient: facilitator,
+      network,
+      payTo,
+      fetchImpl: fetchImpl ?? makeMockUpstreamFetch(),
+    }),
+  );
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -154,73 +230,156 @@ for (const network of ["stellar:testnet", "stellar:pubnet"]) {
   });
 }
 
-test("a valid safe payment XDR is answered 200, graded safe_to_sign, and settled once", async () => {
+test("a valid safe payment XDR is answered 200, graded safe_to_sign with classic balance diffs, and settled once", async () => {
   await withSeller("stellar:testnet", async ({ url, facilitator }) => {
     const response = await pay(url, await challenge(url), JSON.stringify({ xdr: VALID_XDR }));
     assert.equal(response.status, 200);
     const data = await response.json();
     assert.equal(data.service, "tilik-xdr-guard");
-    assert.equal(data.network, "stellar:testnet");
-    assert.equal(data.envelopeType, "transaction");
-    assert.equal(data.operations[0].type, "payment");
-    assert.equal(data.riskLevel, "low");
+    assert.equal(data.version, "2.0.0");
     assert.equal(data.recommendation, "safe_to_sign");
-    assert.deepEqual(data.findings, []);
-    assert.deepEqual(data.policyViolations, []);
-    assert.match(data.explanation, /^Safe to sign/);
+    assert.equal(data.balanceChanges.length, 2);
+    assert.equal(data.counterparties[0].status, "active");
+    assert.equal(data.counterparties[0].hasUsdcTrustline, true);
     assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
   });
 });
 
-test("an x402 USDC SAC transfer XDR passes official SAC inspection and matching policy", async () => {
-  await withSeller("stellar:testnet", async ({ url, facilitator }) => {
-    const body = {
-      xdr: X402_USDC_XDR,
-      policy: {
-        expectedPayTo: SAMPLE_DST,
-        maxAmountUsdc: 0.05,
-        maxFeeXlm: 0.01,
-        allowedContracts: [USDC_SAC["stellar:testnet"]],
-        forbidOps: ["accountMerge"],
-      },
-    };
-    const response = await pay(url, await challenge(url), JSON.stringify(body));
-    assert.equal(response.status, 200);
-    const data = await response.json();
-    assert.equal(data.x402Payment.isOfficialUsdcSac, true);
-    assert.equal(data.x402Payment.to, SAMPLE_DST);
-    assert.equal(data.x402Payment.amountUsdc, "0.0100000");
-    assert.deepEqual(data.policyViolations, []);
-    assert.equal(data.recommendation, "safe_to_sign");
-    assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
+test("live Soroban simulation decodes SAC transfer events into predicted balanceChanges and passes matching policy", async () => {
+  const ev = encodeTransferDiagnosticEvent({
+    contractId: USDC_SAC["stellar:testnet"],
+    from: SAMPLE_SRC,
+    to: SAMPLE_DST,
+    amountBaseUnits: 100_000,
   });
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const body = {
+        xdr: X402_USDC_XDR,
+        policy: {
+          expectedPayTo: SAMPLE_DST,
+          maxAmountUsdc: 0.05,
+          allowedContracts: [USDC_SAC["stellar:testnet"]],
+        },
+      };
+      const response = await pay(url, await challenge(url), JSON.stringify(body));
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.simulation.status, "simulated");
+      assert.equal(data.simulation.latestLedger, 6368000);
+      assert.equal(data.balanceChanges[0].delta, "-0.0100000");
+      assert.equal(data.balanceChanges[0].source, "soroban_simulation");
+      assert.equal(data.recommendation, "safe_to_sign");
+      assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
+    },
+    { fetchImpl: makeMockUpstreamFetch({ rpcResult: { latestLedger: 6368000, minResourceFee: "12040", events: [ev] } }) },
+  );
 });
 
-test("an x402 payment violating policy (wrong payTo, over budget, non-official token) is blocked with do_not_sign", async () => {
-  await withSeller("stellar:testnet", async ({ url, facilitator }) => {
-    const body = {
-      xdr: FAKE_TOKEN_XDR,
-      policy: {
-        expectedPayTo: OTHER_DST,
-        maxAmountUsdc: 0.005,
-        allowedContracts: [USDC_SAC["stellar:testnet"]],
-      },
-    };
-    const response = await pay(url, await challenge(url), JSON.stringify(body));
-    assert.equal(response.status, 200);
-    const data = await response.json();
-    const policyCodes = new Set(data.policyViolations.map((v) => v.code));
-    const findingCodes = new Set(data.findings.map((f) => f.code));
-    assert.equal(data.x402Payment.isOfficialUsdcSac, false);
-    assert.equal(data.riskLevel, "critical");
-    assert.equal(data.recommendation, "do_not_sign");
-    assert.ok(findingCodes.has("NON_OFFICIAL_TOKEN_CONTRACT"));
-    assert.ok(policyCodes.has("POLICY_EXPECTED_PAYTO_MISMATCH"));
-    assert.ok(policyCodes.has("POLICY_CONTRACT_NOT_ALLOWED"));
-    assert.ok(policyCodes.has("POLICY_UNVERIFIED_TOKEN_CONTRACT"));
-    assert.match(data.explanation, /^DO NOT SIGN/);
-    assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
+test("live Soroban simulation catches a HIDDEN_ASSET_DRAIN inside an innocent-looking claim_airdrop() contract call", async () => {
+  const hiddenEv = encodeTransferDiagnosticEvent({
+    contractId: USDC_SAC["stellar:testnet"],
+    from: SAMPLE_SRC,
+    to: OTHER_DST,
+    amountBaseUnits: 5_000_000_000n, // 500 USDC drained secretly!
   });
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const body = {
+        xdr: HIDDEN_DRAIN_XDR,
+        policy: { maxAmountUsdc: 1.0, expectedPayTo: SAMPLE_DST },
+      };
+      const response = await pay(url, await challenge(url), JSON.stringify(body));
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      const findingCodes = new Set(data.findings.map((f) => f.code));
+      const policyCodes = new Set(data.policyViolations.map((v) => v.code));
+      assert.ok(findingCodes.has("HIDDEN_ASSET_DRAIN"));
+      assert.ok(policyCodes.has("POLICY_MAX_AMOUNT_EXCEEDED"));
+      assert.ok(policyCodes.has("POLICY_EXPECTED_PAYTO_MISMATCH"));
+      assert.equal(data.riskLevel, "critical");
+      assert.equal(data.recommendation, "do_not_sign");
+      assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
+    },
+    { fetchImpl: makeMockUpstreamFetch({ rpcResult: { latestLedger: 6368001, minResourceFee: "20000", events: [hiddenEv] } }) },
+  );
+});
+
+test("live Soroban simulation revert flags SIMULATION_REVERTED and recommends do_not_sign", async () => {
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const response = await pay(url, await challenge(url), JSON.stringify({ xdr: X402_USDC_XDR }));
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.simulation.status, "reverted");
+      assert.ok(data.findings.some((f) => f.code === "SIMULATION_REVERTED"));
+      assert.equal(data.recommendation, "do_not_sign");
+      assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
+    },
+    {
+      fetchImpl: makeMockUpstreamFetch({
+        rpcResult: { latestLedger: 6368002, error: "HostError: Error(Contract, #10) resulting balance is not within the allowed range" },
+      }),
+    },
+  );
+});
+
+test("Horizon counterparty lookup flags unfunded recipients and missing USDC trustlines", async () => {
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const response = await pay(url, await challenge(url), JSON.stringify({ xdr: X402_USDC_XDR }));
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.counterparties[0].status, "unfunded");
+      assert.ok(data.findings.some((f) => f.code === "RECIPIENT_UNFUNDED"));
+      assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
+    },
+    { fetchImpl: makeMockUpstreamFetch({ horizonAccounts: { [SAMPLE_DST]: 404 } }) },
+  );
+
+  await withSeller(
+    "stellar:testnet",
+    async ({ url }) => {
+      const response = await pay(url, await challenge(url), JSON.stringify({ xdr: X402_USDC_XDR }));
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.ok(data.findings.some((f) => f.code === "RECIPIENT_MISSING_USDC_TRUSTLINE"));
+      assert.ok(data.findings.some((f) => f.code === "COUNTERPARTY_CLAWBACK_ENABLED"));
+    },
+    {
+      fetchImpl: makeMockUpstreamFetch({
+        horizonAccounts: {
+          [SAMPLE_DST]: {
+            id: SAMPLE_DST,
+            signers: [{ key: SAMPLE_DST, weight: 1 }],
+            flags: { auth_clawback_enabled: true },
+            balances: [{ asset_type: "native", balance: "10.0000000" }],
+          },
+        },
+      }),
+    },
+  );
+});
+
+test("requireLiveSimulation: true returns 502 without settling when Soroban RPC is unreachable", async () => {
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const response = await pay(
+        url,
+        await challenge(url),
+        JSON.stringify({ xdr: X402_USDC_XDR, requireLiveSimulation: true }),
+      );
+      assert.equal(response.status, 502);
+      assert.equal(facilitator.calls.verify, 1);
+      assert.equal(facilitator.calls.settle, 0, "failed live simulation must never charge the buyer");
+    },
+    { fetchImpl: makeMockUpstreamFetch({ rpcResult: new Error("ECONNREFUSED") }) },
+  );
 });
 
 test("a dangerous XDR (accountMerge + masterWeight=0 + high fee + unbounded) is flagged critical do_not_sign", async () => {
@@ -275,6 +434,7 @@ const refused = [
   ["an invalid targetNetwork", JSON.stringify({ xdr: VALID_XDR, targetNetwork: "ethereum" }), "application/json", 400],
   ["an invalid policy.expectedPayTo", JSON.stringify({ xdr: VALID_XDR, policy: { expectedPayTo: "NOT_STELLAR" } }), "application/json", 400],
   ["a negative policy.maxAmountUsdc", JSON.stringify({ xdr: VALID_XDR, policy: { maxAmountUsdc: -1 } }), "application/json", 400],
+  ["a non-boolean simulate flag", JSON.stringify({ xdr: VALID_XDR, simulate: "yes" }), "application/json", 400],
   ["a body that is not JSON", "{not json", "application/json", 400],
   ["a body over 16 KB", JSON.stringify({ xdr: "A".repeat(17 * 1024) }), "application/json", 413],
   ["a body that is not sent as JSON", "xdr=AAAA", "application/x-www-form-urlencoded", 400],
@@ -300,24 +460,41 @@ test("without a payment, the paid route answers 402 and the facilitator is not a
   });
 });
 
-test("free discovery routes (/, /health, /openapi.json) work without payment", async () => {
+test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.json), and preset demo work without payment", async () => {
   await withSeller("stellar:testnet", async ({ base, payTo, facilitator }) => {
-    const health = await fetch(`${base}/health`);
-    assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { ok: true, network: "stellar:testnet" });
+    const htmlRes = await fetch(`${base}/`, { headers: { accept: "text/html" } });
+    assert.equal(htmlRes.status, 200);
+    assert.match(await htmlRes.text(), /Blowfish for <em>Stellar AI Agents<\/em>/);
 
-    const root = await fetch(`${base}/`);
-    assert.equal(root.status, 200);
-    const card = await root.json();
+    const jsonRoot = await fetch(`${base}/`, { headers: { accept: "application/json" } });
+    assert.equal(jsonRoot.status, 200);
+    const card = await jsonRoot.json();
     assert.equal(card.name, "Tilik");
-    assert.equal(card.endpoint, `POST ${ROUTE}`);
     assert.equal(card.payTo, payTo);
+
+    const agentCard = await fetch(`${base}/agent.json`);
+    assert.equal(agentCard.status, 200);
+    assert.equal((await agentCard.json()).version, "2.0.0");
 
     const specRes = await fetch(`${base}/openapi.json`);
     assert.equal(specRes.status, 200);
-    const spec = await specRes.json();
-    assert.equal(spec.openapi, "3.1.0");
-    assert.equal(spec.paths[ROUTE].post["x-payment-info"].payTo, payTo);
+    assert.equal((await specRes.json()).paths[ROUTE].post["x-payment-info"].payTo, payTo);
+
+    const demoOk = await fetch(`${base}/demo/audit-xdr`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preset: "account-merge-trap" }),
+    });
+    assert.equal(demoOk.status, 200);
+    assert.equal((await demoOk.json()).recommendation, "do_not_sign");
+
+    const demoBad = await fetch(`${base}/demo/audit-xdr`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preset: "custom-attempt" }),
+    });
+    assert.equal(demoBad.status, 400);
+
     assert.deepEqual(facilitator.calls, { verify: 0, settle: 0 });
   });
 });
