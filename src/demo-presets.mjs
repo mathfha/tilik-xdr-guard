@@ -29,7 +29,7 @@ export const DEMO_PRESETS = [
     id: "overdraft-revert",
     title: "Failing Soroban Transfer (Reverts On-Chain)",
     tag: "REVERT",
-    summary: "Attempts to transfer 500,000 USDC — live Soroban VM catches the revert & policy cap before signing.",
+    summary: "Attempts to transfer 500,000 USDC so live Soroban RPC catches the revert and policy cap before signing.",
   },
   {
     id: "fake-token-policy",

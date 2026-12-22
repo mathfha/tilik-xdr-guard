@@ -466,7 +466,11 @@ test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.
   await withSeller("stellar:testnet", async ({ base, payTo, facilitator }) => {
     const htmlRes = await fetch(`${base}/`, { headers: { accept: "text/html" } });
     assert.equal(htmlRes.status, 200);
-    assert.match(await htmlRes.text(), /Inspect every transaction <span class="accent">before<\/span> your agent signs\./);
+    const html = await htmlRes.text();
+    assert.match(html, /Inspect every Stellar transaction before your agent signs\./);
+    assert.match(html, /id="themeToggle"/);
+    assert.match(html, /for="customXdr"/);
+    assert.ok(!html.includes("\u2014"), "HTML must contain zero em dashes (antislop R-02)");
 
     const jsonRoot = await fetch(`${base}/`, { headers: { accept: "application/json" } });
     assert.equal(jsonRoot.status, 200);
