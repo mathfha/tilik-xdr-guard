@@ -13,8 +13,8 @@ export function buildOpenApiSpec({ network, payTo, price, route, lifetimeSeconds
     paths: {
       "/": {
         get: {
-          summary: "Interactive Web Playground (HTML) or agent discovery card (JSON)",
-          responses: { "200": { description: "Interactive security playground for browsers; machine-readable x402 discovery card for JSON clients." } },
+          summary: "Web Workbench & HTTP 402 Prober (HTML) or agent discovery card (JSON)",
+          responses: { "200": { description: "Security firewall workbench for browsers; machine-readable x402 discovery card for JSON clients." } },
         },
       },
       "/agent.json": {
@@ -33,17 +33,6 @@ export function buildOpenApiSpec({ network, payTo, price, route, lifetimeSeconds
         get: {
           summary: "OpenAPI 3.1 discovery document (free)",
           responses: { "200": { description: "OpenAPI specification including x-payment-info." } },
-        },
-      },
-      "/demo/audit-xdr": {
-        post: {
-          summary: "Free playground demo presets only (never accepts arbitrary XDRs)",
-          requestBody: {
-            required: true,
-            content: { "application/json": { schema: { type: "object", required: ["preset"], additionalProperties: false,
-              properties: { preset: { type: "string", enum: ["safe-x402", "overdraft-revert", "fake-token-policy", "account-merge-trap"] } } } } },
-          },
-          responses: { "200": { description: "Preset audit report." }, "400": { description: "Unknown preset." }, "429": { description: "Rate limited." } },
         },
       },
       [route]: {

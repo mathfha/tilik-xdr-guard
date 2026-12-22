@@ -37,7 +37,7 @@ Agent signs ONLY if recommendation === "safe_to_sign"
 2. **Predicted Balance Changes (`balanceChanges[]`):** Blowfish-style per-address asset deltas synthesized from live Soroban VM events and classic operations, including the transaction fee, path payments (worst-case send amount), claimable balances, offers, and liquidity-pool operations. When an operation cannot be fully reflected (account merge balance, pool asset composition, claim amounts, unverified events), the report sets `balanceChangesPartial: true` and lists `balanceChangesUnreflected`.
 3. **Live Horizon Counterparty Intelligence (`src/horizon-intel.mjs`):** Checks destination, claimant, spender, and clawback-target accounts on Horizon (muxed `M...` normalized to the base account; up to 25 accounts, truncation is flagged, never silent) for existence (`RECIPIENT_UNFUNDED`), Circle USDC trustline readiness including issuer authorization and limit headroom, multisig signers, `home_domain`, and `auth_clawback_enabled`. Horizon unavailability is a finding, not a silent pass.
 4. **Native x402 Payment & Policy Firewall:** Verifies official Circle USDC SAC contract IDs (`CBIEL...DAMA` testnet / `CCW67...MI75` pubnet) and enforces caller-supplied policies (`expectedPayTo`, `maxAmountUsdc`, `maxFeeXlm`, `allowedDestinations`, `allowedContracts`, `forbidOps`, `requireMaxTimeSeconds`) against static XDR operations (including claimable balances, DEX offers, path-payment worst-case amounts, and Soroban auth entries), and live simulated transfers. Unknown request or policy fields are rejected with HTTP `400` instead of being silently ignored, and operation types Tilik does not model fail closed (`UNMODELED_OPERATION`). The verdict is only valid for the `targetNetwork` it was computed on.
-5. **Interactive Web Workbench (`GET /`):** Browsers get a clean light/dark security workbench with one-click transaction scenarios plus an HTTP `402` challenge prober; API clients / AI agents requesting `Accept: application/json` (or `GET /agent.json`, `GET /openapi.json`) receive machine-readable discovery documents.
+5. **Web Workbench & Discovery (`GET /`):** Browsers get a clean light/dark firewall overview with an HTTP `402` challenge prober and API schema; API clients / AI agents requesting `Accept: application/json` (or `GET /agent.json`, `GET /openapi.json`) receive machine-readable discovery documents.
 6. **Strict X402-11 Compliance:** Invalid XDRs or policies return HTTP `400`, and failed `requireLiveSimulation: true` calls return HTTP `502` — `@x402/express` never settles any response `>= 400`.
 
 ---
@@ -50,7 +50,6 @@ Agent signs ONLY if recommendation === "safe_to_sign"
 | `GET /agent.json` | Free | Always-JSON agent discovery card |
 | `GET /health` | Free | Readiness check (`{ ok: true, network }`) |
 | `GET /openapi.json` | Free | OpenAPI 3.1.0 spec with `x-payment-info` |
-| `POST /demo/audit-xdr` | Free (presets only) | Runs 4 built-in playground scenarios (never accepts arbitrary XDRs) |
 | `POST /audit-xdr` | `$0.01` USDC (x402) | Live Soroban simulation + Horizon intel + pre-sign firewall for any XDR |
 
 ### Request: `POST /audit-xdr`
@@ -140,7 +139,7 @@ npx -y @wasit-dev/cli@0.8.0 run --read-only --env mainnet 2>&1 | tee mainnet-rea
 ## Trust Assumptions & Limits
 
 - Simulation and counterparty results trust the configured Soroban RPC and Horizon providers. A compromised provider can lie; run your own or pin a provider you trust (`SOROBAN_RPC_URL_TESTNET` / `SOROBAN_RPC_URL_PUBNET`, `HORIZON_URL_TESTNET` / `HORIZON_URL_PUBNET`).
-- Request limits: XDR up to 24,000 base64 characters, JSON body up to 32 KB, per-IP rate limits, and a cap on concurrent live audits. The free demo only runs built-in presets and caches results briefly.
+- Request limits: XDR up to 24,000 base64 characters, JSON body up to 32 KB, per-IP rate limits, and a cap on concurrent live audits.
 - `balanceChanges` can be partial; always check `balanceChangesPartial` before acting on it.
 - Tilik is a pre-sign check, not a guarantee: only sign on `safe_to_sign`, and treat `review_required` as "do not sign automatically".
 

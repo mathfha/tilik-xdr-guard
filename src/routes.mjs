@@ -1,5 +1,5 @@
-// Tilik v2 seller routes: free playground & discovery (/, /agent.json, /health, /openapi.json,
-// preset-only /demo/audit-xdr) and paid live pre-sign firewall (POST /audit-xdr).
+// Tilik v2 seller routes: free workbench & discovery (/, /agent.json, /health, /openapi.json)
+// and paid pre-sign firewall (POST /audit-xdr).
 //
 // Invalid requests answer 400 AFTER the payment middleware verifies payment; @x402/express never
 // settles answers >= 400 (Wasit X402-11).
@@ -12,7 +12,6 @@ import {
   USDC_SAC,
   auditTransactionXdrLive,
 } from "./audit-xdr.mjs";
-import { buildDemoPresetPayload } from "./demo-presets.mjs";
 import { buildOpenApiSpec } from "./openapi.mjs";
 import { renderPlaygroundHtml } from "./playground.mjs";
 
@@ -20,9 +19,8 @@ export const PRICE = "$0.01"; // keep low: mainnet runs spend real USDC
 export const LIFETIME_SECONDS = 60; // maxTimeoutSeconds: X402-11 requires 30..300
 export const ROUTE = "/audit-xdr";
 
-// Simple in-process guards (no new dependencies): per-IP rate limits, a short
-// demo-preset cache, and a cap on concurrent live audits so the free demo
-// cannot be used to burn upstream RPC/Horizon quota.
+// Simple in-process guards (no new dependencies): per-IP rate limits and
+// a cap on concurrent live audits to protect upstream RPC/Horizon quota.
 export function createRateLimiter({ limit, windowMs }) {
   const hits = new Map();
   return (req, res, next) => {
@@ -67,16 +65,20 @@ const SECURITY_HEADERS = {
 
 export function createRoutes({ facilitatorClient, network, payTo, fetchImpl = globalThis.fetch, rpcUrl, horizonUrl }) {
   const router = express.Router();
-  const demoLimiter = createRateLimiter({ limit: 30, windowMs: 60_000 });
   const paidLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
   const auditGate = createConcurrencyGate(4);
-  const demoCache = new Map(); // presetId -> { at, report }
   router.use((_req, res, next) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.set(name, value);
     next();
   });
   const openApiSpec = buildOpenApiSpec({ network, payTo, price: PRICE, route: ROUTE, lifetimeSeconds: LIFETIME_SECONDS });
-  const playgroundHtml = renderPlaygroundHtml({ network, payTo, price: PRICE, route: ROUTE });
+  const playgroundHtml = renderPlaygroundHtml({
+    payTo,
+    asset: USDC_SAC[network],
+    price: PRICE,
+    route: ROUTE,
+    lifetimeSeconds: LIFETIME_SECONDS,
+  });
   const agentCard = {
     name: "Tilik",
     version: "2.0.0",
@@ -108,30 +110,6 @@ export function createRoutes({ facilitatorClient, network, payTo, fetchImpl = gl
 
   // Free: OpenAPI 3.1 discovery document with x-payment-info.
   router.get("/openapi.json", (_req, res) => res.json(openApiSpec));
-
-  // Free sandbox ONLY for the 4 built-in preset IDs shown in the Web Playground (never accepts arbitrary XDRs).
-  router.post("/demo/audit-xdr", demoLimiter, express.json({ limit: "4kb" }), async (req, res, next) => {
-    try {
-      const presetId = typeof req.body?.preset === "string" ? req.body.preset.trim() : "";
-      const cached = demoCache.get(presetId);
-      if (cached && Date.now() - cached.at < 10_000) {
-        return res.json({ demoPreset: presetId, ...cached.report, network, cached: true });
-      }
-      const payload = await buildDemoPresetPayload(presetId, { fetchImpl });
-      if (!payload) {
-        return res.status(400).json({ error: "unknown demo preset (use POST /audit-xdr over x402 for custom XDRs)" });
-      }
-      let report;
-      await auditGate(req, res, async () => {
-        report = await auditTransactionXdrLive(payload, { defaultNetwork: "stellar:testnet", fetchImpl, rpcUrl, horizonUrl });
-      });
-      if (!report) return undefined; // gate already answered 429
-      demoCache.set(presetId, { at: Date.now(), report });
-      return res.json({ demoPreset: presetId, ...report, network });
-    } catch (error) {
-      return next(error);
-    }
-  });
 
   router.use(
     paymentMiddlewareFromConfig(

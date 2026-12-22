@@ -1,7 +1,5 @@
-// Tilik Pre-Sign Firewall Playground: Clean Gallery Light + Cobalt UI (matching user reference).
-// Self-contained: zero build steps, zero extra npm dependencies. All dynamic data HTML-escaped.
-import { DEMO_PRESETS } from "./demo-presets.mjs";
-
+// Tilik Pre-Sign Firewall Web UI: Clean Gallery Light + Cobalt interface.
+// Self-contained: zero build steps, zero extra npm dependencies, zero canned demo presets.
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -10,11 +8,35 @@ function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
-export function renderPlaygroundHtml({ network, payTo, price, route }) {
-  const presetsJson = JSON.stringify(DEMO_PRESETS).replace(/</g, "\\u003c");
+function shortAddrServer(addr) {
+  const s = String(addr ?? "");
+  if (s.length < 18) return s || "-";
+  return `${s.slice(0, 8)}...${s.slice(-6)}`;
+}
+
+export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetimeSeconds = 60 }) {
   const safePayTo = escapeHtml(payTo);
+  const safeShortPayTo = escapeHtml(shortAddrServer(payTo));
+  const safeShortAsset = escapeHtml(shortAddrServer(asset));
   const safePrice = escapeHtml(price);
   const safeRoute = escapeHtml(route);
+  const safeTtl = escapeHtml(String(lifetimeSeconds));
+
+  const requestExample = JSON.stringify(
+    {
+      xdr: "<base64 Stellar TransactionEnvelope XDR>",
+      simulate: true,
+      policy: {
+        expectedPayTo: payTo,
+        maxAmountUsdc: 0.05,
+        maxFeeXlm: 0.01,
+        forbidOps: ["accountMerge", "setOptions"],
+        requireMaxTimeSeconds: 300,
+      },
+    },
+    null,
+    2,
+  );
 
   return `<!DOCTYPE html>
 <html lang="en" data-theme="light">
@@ -23,6 +45,12 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>Tilik: Pre-Sign Stellar Transaction Firewall</title>
+  <script>
+    try {
+      var t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("tilik-theme");
+      if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -115,7 +143,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       padding: 0 clamp(16px, 3vw, 28px);
     }
 
-    /* Top Gallery Header (matches Unic. airy single-row nav) */
+    /* Top Gallery Header */
     .topbar {
       background: var(--bg);
       border-bottom: 1px solid var(--border);
@@ -129,12 +157,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       justify-content: space-between;
       gap: 16px;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-width: 0;
-    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .wordmark {
       font-size: 1.35rem;
       font-weight: 700;
@@ -144,11 +167,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     }
     .wordmark-dot { color: var(--cobalt-text); }
 
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
+    .nav-links { display: flex; align-items: center; gap: 6px; }
     .nav-links a {
       display: inline-flex;
       align-items: center;
@@ -161,13 +180,9 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     }
     .nav-links a:hover { color: var(--ink); background: var(--card-soft); }
 
-    .nav-right {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
+    .nav-right { display: flex; align-items: center; gap: 8px; }
 
-    /* Buttons matching Unic. rounded-rect Cobalt & crisp bordered Ghost */
+    /* Buttons */
     .btn {
       display: inline-flex;
       align-items: center;
@@ -255,7 +270,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     }
     .mobile-drawer a:hover { background: var(--card-soft); }
 
-    /* Centered Hero (exact Unic. proportion and breathing room) */
+    /* Centered Hero */
     .hero {
       text-align: center;
       padding: clamp(44px, 6vw, 72px) 0 clamp(32px, 4.5vw, 48px);
@@ -281,7 +296,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       gap: 12px;
     }
 
-    /* Featured Hero Showcase Split (mirrors Unic. Galaxy on Earth artwork + bid panel) */
+    /* Featured Endpoint Showcase Split */
     .featured-split {
       display: grid;
       grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -289,16 +304,12 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       align-items: center;
       padding-bottom: clamp(44px, 6vw, 72px);
     }
-    .featured-split > * {
-      min-width: 0;
-      max-width: 100%;
-    }
+    .featured-split > * { min-width: 0; max-width: 100%; }
 
-    /* Left Visual Verdict Canvas (mirrors the rounded hero showcase square) */
     .verdict-canvas {
       border-radius: 20px;
       padding: clamp(20px, 3vw, 32px);
-      min-height: 420px;
+      min-height: 400px;
       min-width: 0;
       max-width: 100%;
       display: flex;
@@ -310,10 +321,8 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       box-shadow: var(--shadow-card);
       overflow-wrap: anywhere;
     }
-    .verdict-canvas.safe_to_sign { background: #0B2E22; }
-    .verdict-canvas.review_required { background: #3A2408; }
-    .verdict-canvas.do_not_sign { background: #3D1019; }
-    .verdict-canvas.neutral { background: #161F33; }
+    .verdict-canvas.verified { background: #0B2E22; }
+    .verdict-canvas.error { background: #3D1019; }
 
     .canvas-top {
       display: flex;
@@ -338,14 +347,10 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       color: rgba(255, 255, 255, 0.82);
     }
 
-    .canvas-center {
-      display: grid;
-      gap: 14px;
-      min-width: 0;
-    }
+    .canvas-center { display: grid; gap: 14px; min-width: 0; }
     .canvas-hero-num {
       font-family: var(--mono);
-      font-size: clamp(1.45rem, 3.1vw, 2.35rem);
+      font-size: clamp(1.45rem, 3.1vw, 2.3rem);
       font-weight: 600;
       line-height: 1.15;
       letter-spacing: -0.02em;
@@ -394,25 +399,9 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       color: rgba(255, 255, 255, 0.86);
     }
 
-    /* Right Bid-Style Inspection Panel (mirrors Unic. Creator + Starting Bid + Auction ends in + Place a bid) */
-    .inspect-panel {
-      display: grid;
-      gap: 18px;
-      min-width: 0;
-      max-width: 100%;
-    }
-    .panel-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-    }
-    .preset-meta {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-width: 0;
-    }
+    /* Right Endpoint Panel */
+    .inspect-panel { display: grid; gap: 18px; min-width: 0; max-width: 100%; }
+    .preset-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .status-avatar {
       width: 42px;
       height: 42px;
@@ -432,11 +421,6 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     .meta-kicker { font-size: 0.76rem; color: var(--ink-muted); }
     .meta-name { font-size: 0.92rem; font-weight: 600; }
 
-    .cycle-btns {
-      display: flex;
-      gap: 8px;
-    }
-
     .panel-title {
       margin: 0;
       font-size: clamp(1.45rem, 2.5vw, 1.85rem);
@@ -444,11 +428,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       letter-spacing: -0.025em;
       line-height: 1.2;
     }
-    .panel-subtitle {
-      margin: 4px 0 0;
-      font-size: 0.88rem;
-      color: var(--ink-muted);
-    }
+    .panel-subtitle { margin: 4px 0 0; font-size: 0.88rem; color: var(--ink-muted); }
 
     .metric-card {
       background: var(--card);
@@ -494,10 +474,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     }
     .counter-lbl { font-size: 0.76rem; color: var(--ink-muted); margin-top: 2px; }
 
-    .stack-actions {
-      display: grid;
-      gap: 10px;
-    }
+    .stack-actions { display: grid; gap: 10px; }
     .stack-actions .btn { width: 100%; border-radius: 10px; }
     .panel-footnote {
       margin: 0;
@@ -506,7 +483,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       color: var(--ink-muted);
     }
 
-    /* Section 2: Create & Sell style 3-col split with pastel icon tiles */
+    /* Section 2: Protocol 3-col split with pastel tiles */
     .protocol-band {
       padding: clamp(44px, 6vw, 72px) 0;
       border-top: 1px solid var(--border);
@@ -550,7 +527,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     .step-item h3 { margin: 2px 0 0; font-size: 1rem; font-weight: 700; }
     .step-item p { margin: 0; font-size: 0.88rem; color: var(--ink-muted); }
 
-    /* Section 3: Soft Gray Band (mirrors Unic. Best Sellers horizontal cards) */
+    /* Section 3: Soft Gray Band (Firewall Checks) */
     .gray-band {
       background: var(--band);
       padding: clamp(44px, 6vw, 68px) 0;
@@ -565,193 +542,70 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       gap: 14px;
       margin-bottom: 24px;
     }
-    .preset-grid {
+    .checks-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px;
     }
-    .preset-card {
-      width: 100%;
-      min-height: 82px;
+    .check-card {
       background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      text-align: left;
-      color: var(--ink);
-      font-family: var(--sans);
-      box-shadow: var(--shadow-sm);
-      transition: border-color 140ms ease, transform 140ms ease;
-    }
-    .preset-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
-    .preset-card[aria-pressed="true"] {
-      border-color: var(--cobalt);
-      box-shadow: 0 0 0 1px var(--cobalt), var(--shadow-card);
-    }
-    .preset-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
-    .preset-copy { min-width: 0; }
-    .preset-title { font-weight: 700; font-size: 0.95rem; line-height: 1.3; }
-    .preset-sub { font-size: 0.82rem; color: var(--ink-muted); margin-top: 3px; line-height: 1.4; }
-    .preset-action {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      flex: none;
-      display: grid;
-      place-items: center;
-      font-family: var(--mono);
-      font-size: 0.85rem;
-      font-weight: 700;
-      background: var(--card-soft);
-      color: var(--ink-muted);
-    }
-    .preset-card[aria-pressed="true"] .preset-action {
-      background: var(--cobalt);
-      color: #FFFFFF;
-    }
-
-    /* Section 4: White Full Dossier & Live 402 Probe Band */
-    .dossier-band {
-      padding: clamp(44px, 6vw, 72px) 0;
-    }
-    .dossier-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: clamp(18px, 3vw, 28px);
-      box-shadow: var(--shadow-card);
-    }
-
-    .state-box {
-      padding: 28px 20px;
-      border-radius: 12px;
-      background: var(--band);
-      border: 1px dashed var(--border-strong);
-      display: grid;
-      gap: 8px;
-      justify-items: start;
-    }
-    .state-box h3 { margin: 0; font-size: 1.1rem; }
-    .state-box p { margin: 0; color: var(--ink-muted); font-size: 0.9rem; max-width: 60ch; }
-
-    .detail-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 20px;
-      margin-top: 18px;
-    }
-    .sub-panel {
-      background: var(--band);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 16px 18px;
-      min-width: 0;
-    }
-    .sub-panel h3 {
-      margin: 0 0 12px;
-      font-size: 0.92rem;
-      font-weight: 700;
       display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-    }
-    .sub-hint { font-family: var(--mono); font-size: 0.75rem; font-weight: 500; color: var(--ink-muted); }
-
-    .table-wrap { width: 100%; overflow-x: auto; }
-    table.clean-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    table.clean-table th {
-      text-align: left;
-      font-size: 0.74rem;
-      font-weight: 600;
-      color: var(--ink-muted);
-      padding: 0 8px 8px 0;
-      border-bottom: 1px solid var(--border);
-    }
-    table.clean-table td {
-      padding: 9px 8px 9px 0;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-    table.clean-table tr:last-child td { border-bottom: none; }
-    table.clean-table .num { text-align: right; padding-right: 0; white-space: nowrap; }
-    .delta-out { color: var(--danger-ink); font-weight: 600; }
-    .delta-in { color: var(--safe-ink); font-weight: 600; }
-    .addr-mono { font-family: var(--mono); font-size: 0.78rem; word-break: break-all; }
-
-    .badge {
-      display: inline-block;
-      font-family: var(--mono);
-      font-size: 0.72rem;
-      font-weight: 600;
-      padding: 3px 8px;
-      border-radius: 6px;
-      white-space: nowrap;
-    }
-    .badge.safe { background: var(--safe-bg); color: var(--safe-ink); }
-    .badge.warn { background: var(--warn-bg); color: var(--warn-ink); }
-    .badge.danger { background: var(--danger-bg); color: var(--danger-ink); }
-    .badge.cobalt { background: var(--cobalt-soft); color: var(--cobalt-text); }
-
-    .list-rows { margin: 0; padding: 0; list-style: none; }
-    .list-rows li {
-      display: flex;
-      justify-content: space-between;
       align-items: flex-start;
-      gap: 12px;
-      padding: 10px 0;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.88rem;
+      gap: 14px;
+      box-shadow: var(--shadow-sm);
       min-width: 0;
     }
-    .list-rows li > div {
-      min-width: 0;
-      flex: 1 1 auto;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-    .list-rows li .badge { flex: none; }
-    .list-rows li:first-child { padding-top: 0; }
-    .list-rows li:last-child { border-bottom: none; padding-bottom: 0; }
-    .row-sub { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-muted); margin-top: 2px; overflow-wrap: anywhere; word-break: break-word; }
+    .check-copy { min-width: 0; }
+    .check-title { font-weight: 700; font-size: 0.96rem; line-height: 1.3; margin: 0; }
+    .check-sub { font-size: 0.85rem; color: var(--ink-muted); margin: 4px 0 0; line-height: 1.45; }
 
-    .revert-banner {
-      margin-top: 14px;
+    /* Section 4: White 402 Probe & API Band */
+    .probe-band { padding: clamp(44px, 6vw, 72px) 0; }
+    .probe-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: clamp(20px, 3vw, 28px);
+      box-shadow: var(--shadow-card);
+    }
+    .probe-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .field-label { display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 6px; }
+    .field-help { margin: 0 0 10px; font-size: 0.84rem; color: var(--ink-muted); }
+    .xdr-textarea {
+      width: 100%;
+      min-height: 112px;
       padding: 12px 14px;
       border-radius: 10px;
-      background: var(--danger-bg);
-      color: var(--danger-ink);
+      border: 1px solid var(--border-strong);
+      background: var(--band);
+      color: var(--ink);
       font-family: var(--mono);
-      font-size: 0.8rem;
-      word-break: break-word;
+      font-size: 0.82rem;
+      resize: vertical;
     }
-
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-    }
-    .toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 
     .code-box {
-      margin-top: 16px;
       border-radius: 12px;
       border: 1px solid var(--border);
       background: var(--band);
       overflow: hidden;
+      min-width: 0;
     }
     .code-bar {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
       padding: 8px 14px;
       border-bottom: 1px solid var(--border);
       font-family: var(--mono);
@@ -765,41 +619,51 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       font-size: 0.8rem;
       line-height: 1.55;
       overflow-x: auto;
-      max-height: 400px;
+      max-height: 360px;
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .hidden { display: none !important; }
 
-    /* Probe Panel */
-    .probe-card {
-      margin-top: 32px;
+    .api-card {
+      margin-top: 28px;
       background: var(--band);
       border: 1px solid var(--border);
       border-radius: 18px;
       padding: clamp(20px, 3vw, 28px);
     }
-    .probe-grid {
+    .api-grid {
       margin-top: 16px;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
       gap: 20px;
       align-items: start;
     }
-    .field-label { display: block; font-size: 0.88rem; font-weight: 600; margin-bottom: 6px; }
-    .field-help { margin: 0 0 10px; font-size: 0.84rem; color: var(--ink-muted); }
-    .xdr-textarea {
-      width: 100%;
-      min-height: 96px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border-strong);
+    .route-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .route-item {
       background: var(--card);
-      color: var(--ink);
-      font-family: var(--mono);
-      font-size: 0.82rem;
-      resize: vertical;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
     }
+    .route-path { font-family: var(--mono); font-size: 0.84rem; font-weight: 600; word-break: break-all; }
+    .route-desc { font-size: 0.82rem; color: var(--ink-muted); margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+      flex: none;
+    }
+    .badge.safe { background: var(--safe-bg); color: var(--safe-ink); }
+    .badge.cobalt { background: var(--cobalt-soft); color: var(--cobalt-text); }
 
     /* Footer */
     footer {
@@ -831,36 +695,33 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     }
     .footer-links a:hover { background: var(--card-soft); border-color: var(--border-strong); }
 
-    /* Tablet reflow */
     @media (max-width: 960px) {
-      .featured-split, .protocol-grid, .detail-grid, .probe-grid { grid-template-columns: minmax(0, 1fr); }
+      .featured-split, .protocol-grid, .probe-grid, .api-grid { grid-template-columns: minmax(0, 1fr); }
       .verdict-canvas { min-height: 320px; }
     }
 
-    /* Mobile reflow */
     @media (max-width: 720px) {
       .nav-links, .desktop-cta { display: none; }
       .mobile-nav { display: block; }
-      .preset-grid, .steps-grid { grid-template-columns: minmax(0, 1fr); }
-      .metric-counters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .checks-grid, .steps-grid { grid-template-columns: minmax(0, 1fr); }
       .hero-actions .btn { flex: 1 1 150px; }
     }
   </style>
 </head>
 <body>
-  <a class="skip-link" href="#workbench">Skip to audit workbench</a>
+  <a class="skip-link" href="#overview">Skip to main content</a>
 
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <a class="wordmark" href="#workbench">Tilik<span class="wordmark-dot">.</span></a>
+        <a class="wordmark" href="#overview">Tilik<span class="wordmark-dot">.</span></a>
       </div>
 
       <nav class="nav-links" aria-label="Primary">
-        <a href="#workbench">Workbench</a>
+        <a href="#overview">Overview</a>
         <a href="#protocol">Protocol</a>
-        <a href="#scenarios">Scenarios</a>
-        <a href="#dossier">Dossier</a>
+        <a href="#checks">Checks</a>
+        <a href="#api">API</a>
         <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a>
       </nav>
 
@@ -870,11 +731,11 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
         <details class="mobile-nav" id="mobileNav">
           <summary aria-label="Open navigation menu">Menu</summary>
           <div class="mobile-drawer">
-            <a href="#workbench">Workbench</a>
+            <a href="#overview">Overview</a>
             <a href="#protocol">Protocol</a>
-            <a href="#scenarios">Scenarios</a>
-            <a href="#dossier">Dossier</a>
+            <a href="#checks">Checks</a>
             <a href="#probe">Probe ${safeRoute}</a>
+            <a href="#api">API</a>
             <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI spec</a>
             <a href="https://github.com/mathfha/tilik-xdr-guard" target="_blank" rel="noopener">GitHub repo</a>
           </div>
@@ -889,85 +750,81 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     </div>
   </header>
 
-  <main id="workbench">
+  <main id="overview">
     <section class="container hero" aria-labelledby="page-title">
       <p class="hero-kicker">Stellar x402 Pre-Sign Firewall</p>
       <h1 id="page-title">Inspect, simulate, and guard every Stellar transaction</h1>
       <div class="hero-actions">
-        <a class="btn btn-cobalt" href="#scenarios">Run audit</a>
-        <a class="btn" href="#probe">Request 402 quote</a>
+        <a class="btn btn-cobalt" href="#probe">Request 402 quote</a>
+        <a class="btn" href="/openapi.json" target="_blank" rel="noopener">View OpenAPI</a>
       </div>
     </section>
 
-    <section class="container featured-split" aria-label="Featured transaction audit" aria-live="polite">
-      <div class="verdict-canvas neutral" id="verdictCanvas">
+    <section class="container featured-split" aria-label="Paid firewall endpoint overview" aria-live="polite">
+      <div class="verdict-canvas" id="heroCanvas">
         <div class="canvas-top">
-          <span class="canvas-seal" id="canvasSeal">LOADING SIMULATION</span>
-          <span class="canvas-ledger" id="canvasLedger">Soroban RPC</span>
+          <span class="canvas-seal" id="heroSeal">X402 ENDPOINT READY</span>
+          <span class="canvas-ledger" id="heroStatus">POST ${safeRoute}</span>
         </div>
         <div class="canvas-center">
-          <div class="canvas-hero-num" id="canvasHeroNum">Contacting Soroban RPC...</div>
-          <p class="canvas-sub" id="canvasSub">Simulating the selected transaction against Soroban RPC and Stellar Horizon.</p>
-          <div class="flow-diagram" id="canvasFlow">
+          <div class="canvas-hero-num" id="heroAmount">${safePrice} USDC</div>
+          <p class="canvas-sub" id="heroSub">Submit any unsigned Stellar TransactionEnvelope XDR over x402 to receive Soroban simulation, balance diffs, Horizon counterparty checks, and a sign or block verdict.</p>
+          <div class="flow-diagram" id="heroFlow">
             <div class="flow-row"><span class="flow-k">Endpoint</span><span class="flow-v">POST ${safeRoute}</span></div>
-            <div class="flow-row"><span class="flow-k">Settlement</span><span class="flow-v">${safePrice} USDC (x402 exact)</span></div>
-            <div class="flow-row"><span class="flow-k">PayTo</span><span class="flow-v">${safePayTo}</span></div>
+            <div class="flow-row"><span class="flow-k">USDC Asset</span><span class="flow-v">${safeShortAsset}</span></div>
+            <div class="flow-row"><span class="flow-k">Recipient</span><span class="flow-v">${safeShortPayTo}</span></div>
+            <div class="flow-row"><span class="flow-k">Challenge</span><span class="flow-v" id="heroChallenge">HTTP 402 (exact scheme)</span></div>
           </div>
         </div>
-        <div class="canvas-foot" id="canvasFoot">
-          <span>Soroban VM: pending</span>
-          <span>Horizon: pending</span>
+        <div class="canvas-foot" id="heroFoot">
+          <span>Soroban RPC simulation</span>
+          <span>Horizon checks</span>
+          <span>Zero charge on 4xx</span>
         </div>
       </div>
 
       <div class="inspect-panel">
-        <div class="panel-top">
-          <div class="preset-meta">
-            <div class="status-avatar cobalt" id="panelAvatar">XDR</div>
-            <div>
-              <div class="meta-kicker">Active Scenario</div>
-              <div class="meta-name" id="panelPresetId">safe-x402</div>
-            </div>
-          </div>
-          <div class="cycle-btns">
-            <button class="icon-btn" id="prevBtn" type="button" aria-label="Previous scenario">&lt;</button>
-            <button class="icon-btn" id="nextBtn" type="button" aria-label="Next scenario">&gt;</button>
+        <div class="preset-meta">
+          <div class="status-avatar cobalt" id="heroAvatar">X402</div>
+          <div>
+            <div class="meta-kicker">Paid Firewall Route</div>
+            <div class="meta-name mono">POST ${safeRoute}</div>
           </div>
         </div>
 
         <div>
-          <h2 class="panel-title" id="panelTitle">Valid $0.01 x402 USDC Payment</h2>
-          <p class="panel-subtitle" id="panelSubtitle">Simulated via Soroban RPC and Horizon</p>
+          <h2 class="panel-title">Pre-Sign XDR Audit</h2>
+          <p class="panel-subtitle">Pay per verification inside the HTTP request cycle with no signup and no API key.</p>
         </div>
 
         <div class="metric-card">
           <div>
-            <div class="metric-top-label">Pre-sign Risk Score</div>
+            <div class="metric-top-label">Per-Audit Settlement</div>
             <div class="metric-price-row">
-              <div><span class="metric-big" id="metricScore">--</span><span class="metric-unit">/ 100</span></div>
-              <div class="metric-aside" id="metricRisk">${safePrice} USDC / call</div>
+              <div><span class="metric-big">${safePrice}</span><span class="metric-unit">USDC</span></div>
+              <div class="metric-aside">x402 exact</div>
             </div>
           </div>
 
           <div class="metric-counters">
             <div>
-              <div class="counter-val" id="metricLedger">--</div>
-              <div class="counter-lbl">Ledger</div>
+              <div class="counter-val">${safeTtl}s</div>
+              <div class="counter-lbl">Quote TTL</div>
             </div>
             <div>
-              <div class="counter-val" id="metricFee">--</div>
-              <div class="counter-lbl">Fee (XLM)</div>
+              <div class="counter-val">32 KB</div>
+              <div class="counter-lbl">Max Body</div>
             </div>
             <div>
-              <div class="counter-val" id="metricAlerts">--</div>
-              <div class="counter-lbl">Alerts</div>
+              <div class="counter-val">0</div>
+              <div class="counter-lbl">Fee on 4xx</div>
             </div>
           </div>
         </div>
 
         <div class="stack-actions">
-          <button class="btn btn-cobalt" id="rerunBtn" type="button">Re-run simulation</button>
-          <a class="btn btn-soft" href="#dossier">Inspect full dossier and JSON</a>
+          <button class="btn btn-cobalt" id="heroProbeBtn" type="button">Request HTTP 402 quote</button>
+          <a class="btn btn-soft" href="#probe">Test with custom XDR</a>
         </div>
         <p class="panel-footnote">Invalid XDR or policy payloads return HTTP 400 and are never settled on-chain.</p>
       </div>
@@ -1009,70 +866,122 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       </div>
     </section>
 
-    <section class="gray-band" id="scenarios" aria-labelledby="scenarios-heading">
+    <section class="gray-band" id="checks" aria-labelledby="checks-heading">
       <div class="container">
         <div class="band-head">
           <div>
-            <h2 class="sec-h2" id="scenarios-heading" style="margin-bottom:4px">Transaction Scenarios</h2>
-            <p class="sec-desc" style="margin:0">Select a scenario to inspect decoded operations, Soroban simulation, and Horizon checks.</p>
+            <h2 class="sec-h2" id="checks-heading" style="margin-bottom:4px">Firewall Inspection Layers</h2>
+            <p class="sec-desc" style="margin:0">Every paid audit executes four verification layers before returning a pre-sign verdict.</p>
           </div>
-          <button class="btn" id="clearBtn" type="button">Clear dossier</button>
+          <a class="btn" href="/agent.json" target="_blank" rel="noopener">Agent discovery JSON</a>
         </div>
-        <div class="preset-grid" id="presetGrid" role="group" aria-label="Transaction audit scenarios"></div>
+
+        <div class="checks-grid">
+          <div class="check-card">
+            <div class="status-avatar safe">VM</div>
+            <div class="check-copy">
+              <h3 class="check-title">Soroban RPC Simulation</h3>
+              <p class="check-sub">Executes <code>simulateTransaction</code> to catch on-chain reverts, archived footprints, and hidden inner-contract transfers.</p>
+            </div>
+          </div>
+
+          <div class="check-card">
+            <div class="status-avatar cobalt">DIFF</div>
+            <div class="check-copy">
+              <h3 class="check-title">Predicted Balance Changes</h3>
+              <p class="check-sub">Synthesizes per-account outflows, inflows, and fees from simulated token events and classic operations.</p>
+            </div>
+          </div>
+
+          <div class="check-card">
+            <div class="status-avatar warn">NET</div>
+            <div class="check-copy">
+              <h3 class="check-title">Horizon Counterparty Checks</h3>
+              <p class="check-sub">Verifies recipient account existence, Circle USDC trustlines, multisig signers, and clawback flags.</p>
+            </div>
+          </div>
+
+          <div class="check-card">
+            <div class="status-avatar danger">POL</div>
+            <div class="check-copy">
+              <h3 class="check-title">Deterministic Policy Guardrails</h3>
+              <p class="check-sub">Enforces <code>expectedPayTo</code>, <code>maxAmountUsdc</code>, <code>maxFeeXlm</code>, <code>allowedContracts</code>, and <code>forbidOps</code>.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <section class="dossier-band" id="dossier" aria-labelledby="dossier-heading">
+    <section class="probe-band" id="probe" aria-labelledby="probe-heading">
       <div class="container">
-        <div class="dossier-card">
-          <div class="toolbar">
-            <div>
-              <h2 class="sec-h2" id="dossier-heading" style="margin-bottom:2px;font-size:1.35rem">Full Inspection Dossier</h2>
-              <p class="sec-desc" style="margin:0;font-size:0.86rem" id="dossierSub">Detailed asset movements, operations, findings, and Horizon readiness.</p>
-            </div>
-            <div class="toolbar-actions">
-              <button class="btn" id="toggleJsonBtn" type="button" aria-expanded="false" aria-controls="rawJsonBox">Show raw JSON</button>
-              <button class="btn" id="copyJsonBtn" type="button">Copy JSON</button>
-            </div>
-          </div>
-
-          <div id="dossierBody" style="margin-top:18px">
-            <div class="state-box">
-              <h3>Loading audit dossier</h3>
-              <p>Fetching Soroban RPC simulation and Horizon counterparty data.</p>
-            </div>
-          </div>
-
-          <div class="code-box hidden" id="rawJsonBox">
-            <div class="code-bar">
-              <span>JSON response</span>
-              <span id="rawStatus">Ready</span>
-            </div>
-            <pre class="code-pre" id="rawJsonPre"></pre>
-          </div>
-        </div>
-
-        <div class="probe-card" id="probe" aria-labelledby="probe-heading">
+        <div class="probe-card">
           <h2 class="sec-h2" id="probe-heading" style="margin-bottom:4px;font-size:1.35rem">HTTP 402 Challenge Probe</h2>
-          <p class="sec-desc" style="margin:0;font-size:0.88rem">Custom XDR audits run through the paid x402 route. Send an unpaid request to inspect the <code>payment-required</code> header.</p>
+          <p class="sec-desc" style="margin:0;font-size:0.9rem">Send an unpaid request to <code>POST ${safeRoute}</code> to verify the <code>payment-required</code> header and x402 v2 settlement terms.</p>
 
           <div class="probe-grid">
             <div>
               <label class="field-label" for="customXdr">Stellar TransactionEnvelope XDR (base64, optional)</label>
-              <p class="field-help">Leave blank to send a minimal probe, or paste any base64 Stellar XDR.</p>
+              <p class="field-help">Leave blank for a minimal unpaid probe, or paste your base64 Stellar XDR.</p>
               <textarea class="xdr-textarea" id="customXdr" placeholder="Paste base64 Stellar TransactionEnvelope XDR, or leave blank"></textarea>
-              <div style="margin-top:12px">
+              <div class="btn-row">
                 <button class="btn btn-cobalt" id="probeBtn" type="button">Request HTTP 402 quote</button>
+                <button class="btn" id="clearProbeBtn" type="button" disabled>Clear quote</button>
               </div>
             </div>
 
-            <div class="code-box" style="margin-top:0;background:var(--card)">
+            <div class="code-box">
               <div class="code-bar">
                 <span id="probeState">Waiting for request</span>
                 <button class="btn" id="copyProbeBtn" type="button" style="min-height:44px;padding:0 12px;font-size:0.8rem" disabled>Copy quote</button>
               </div>
-              <pre class="code-pre" id="probeOut">Click "Request HTTP 402 quote" to call POST ${safeRoute} without a payment-signature header and inspect the x402 v2 quote.</pre>
+              <pre class="code-pre" id="probeOut">Click "Request HTTP 402 quote" to call POST ${safeRoute} without a payment-signature header and inspect the decoded x402 v2 quote.</pre>
             </div>
+          </div>
+        </div>
+
+        <div class="api-card" id="api" aria-labelledby="api-heading">
+          <h2 class="sec-h2" id="api-heading" style="margin-bottom:4px;font-size:1.35rem">Agent Integration Reference</h2>
+          <p class="sec-desc" style="margin:0;font-size:0.9rem">Machine-readable endpoints and request schema for autonomous x402 buyers.</p>
+
+          <div class="api-grid">
+            <div class="code-box" style="background:var(--card)">
+              <div class="code-bar">
+                <span>POST ${safeRoute} request body</span>
+                <button class="btn" id="copySchemaBtn" type="button" style="min-height:44px;padding:0 12px;font-size:0.8rem">Copy schema</button>
+              </div>
+              <pre class="code-pre" id="schemaPre">${escapeHtml(requestExample)}</pre>
+            </div>
+
+            <ul class="route-list">
+              <li class="route-item">
+                <div>
+                  <div class="route-path">POST ${safeRoute}</div>
+                  <div class="route-desc">Pre-sign XDR audit, simulation, and policy verdict</div>
+                </div>
+                <span class="badge cobalt">${safePrice} USDC</span>
+              </li>
+              <li class="route-item">
+                <div>
+                  <div class="route-path">GET /agent.json</div>
+                  <div class="route-desc">Agent discovery card with pinned asset and payTo</div>
+                </div>
+                <span class="badge safe">FREE</span>
+              </li>
+              <li class="route-item">
+                <div>
+                  <div class="route-path">GET /openapi.json</div>
+                  <div class="route-desc">OpenAPI 3.1 schema with x-payment-info</div>
+                </div>
+                <span class="badge safe">FREE</span>
+              </li>
+              <li class="route-item">
+                <div>
+                  <div class="route-path">GET /health</div>
+                  <div class="route-desc">Service readiness probe</div>
+                </div>
+                <span class="badge safe">FREE</span>
+              </li>
+            </ul>
           </div>
         </div>
       </div>
@@ -1095,38 +1004,8 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
   </footer>
 
   <script>
-    const PRESETS = ${presetsJson};
     const PAID_ROUTE = ${JSON.stringify(route)};
-    let currentIndex = 0;
-    let currentPreset = PRESETS[0] ? PRESETS[0].id : null;
-    let lastReport = null;
-
-    function esc(s) {
-      return String(s ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    function shortAddr(a) {
-      if (!a || a.length < 18) return a || "-";
-      return a.slice(0, 8) + "..." + a.slice(-6);
-    }
-
-    function tagTone(tag) {
-      if (tag === "SAFE") return "safe";
-      if (tag === "REVIEW") return "warn";
-      return "danger";
-    }
-
-    function tagShort(tag) {
-      if (tag === "SAFE") return "OK";
-      if (tag === "REVERT") return "ERR";
-      if (tag === "BLOCKED") return "TRAP";
-      if (tag === "CRITICAL") return "CRIT";
-      return String(tag || "XDR").slice(0, 4);
-    }
+    const DEFAULT_PROBE_MSG = 'Click "Request HTTP 402 quote" to call POST ' + PAID_ROUTE + ' without a payment-signature header and inspect the decoded x402 v2 quote.';
 
     /* Theme toggle (crescent moon / sun, persisted in localStorage) */
     const rootEl = document.documentElement;
@@ -1162,35 +1041,6 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       if (e.key === "Escape" && mobileNav.open) mobileNav.open = false;
     });
 
-    const presetGrid = document.getElementById("presetGrid");
-    const verdictCanvas = document.getElementById("verdictCanvas");
-    const canvasSeal = document.getElementById("canvasSeal");
-    const canvasLedger = document.getElementById("canvasLedger");
-    const canvasHeroNum = document.getElementById("canvasHeroNum");
-    const canvasSub = document.getElementById("canvasSub");
-    const canvasFlow = document.getElementById("canvasFlow");
-    const canvasFoot = document.getElementById("canvasFoot");
-    const panelAvatar = document.getElementById("panelAvatar");
-    const panelPresetId = document.getElementById("panelPresetId");
-    const panelTitle = document.getElementById("panelTitle");
-    const panelSubtitle = document.getElementById("panelSubtitle");
-    const metricScore = document.getElementById("metricScore");
-    const metricRisk = document.getElementById("metricRisk");
-    const metricLedger = document.getElementById("metricLedger");
-    const metricFee = document.getElementById("metricFee");
-    const metricAlerts = document.getElementById("metricAlerts");
-    const dossierBody = document.getElementById("dossierBody");
-    const dossierSub = document.getElementById("dossierSub");
-    const rerunBtn = document.getElementById("rerunBtn");
-    const clearBtn = document.getElementById("clearBtn");
-    const prevBtn = document.getElementById("prevBtn");
-    const nextBtn = document.getElementById("nextBtn");
-    const toggleJsonBtn = document.getElementById("toggleJsonBtn");
-    const copyJsonBtn = document.getElementById("copyJsonBtn");
-    const rawJsonBox = document.getElementById("rawJsonBox");
-    const rawJsonPre = document.getElementById("rawJsonPre");
-    const rawStatus = document.getElementById("rawStatus");
-
     function copyText(text, btn) {
       if (!text) return;
       const original = btn.textContent;
@@ -1211,282 +1061,48 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       }
     }
 
-    function updatePresetSelection(activeId) {
-      document.querySelectorAll(".preset-card").forEach((card) => {
-        const isOn = card.dataset.id === activeId;
-        card.setAttribute("aria-pressed", isOn ? "true" : "false");
-        const act = card.querySelector(".preset-action");
-        if (act) act.textContent = isOn ? "OK" : "+";
-      });
-    }
-
-    function setControlsEnabled(enabled) {
-      rerunBtn.disabled = !currentPreset;
-      toggleJsonBtn.disabled = !enabled;
-      copyJsonBtn.disabled = !enabled;
-    }
-
-    function renderEmptyState() {
-      currentPreset = null;
-      lastReport = null;
-      updatePresetSelection(null);
-      rawJsonPre.textContent = "";
-      rawJsonBox.classList.add("hidden");
-      toggleJsonBtn.setAttribute("aria-expanded", "false");
-      toggleJsonBtn.textContent = "Show raw JSON";
-      setControlsEnabled(false);
-
-      verdictCanvas.className = "verdict-canvas neutral";
-      canvasSeal.textContent = "NO AUDIT LOADED";
-      canvasLedger.textContent = "Soroban RPC";
-      canvasHeroNum.textContent = "Select a scenario";
-      canvasSub.textContent = "Pick a transaction scenario below to run Soroban RPC simulation and Horizon checks.";
-      canvasFlow.innerHTML = '<div class="flow-row"><span class="flow-k">Status</span><span class="flow-v">Idle</span></div>';
-      canvasFoot.innerHTML = '<span>Ready to simulate</span><span>POST ' + esc(PAID_ROUTE) + '</span>';
-
-      panelAvatar.className = "status-avatar cobalt";
-      panelAvatar.textContent = "IDLE";
-      panelPresetId.textContent = "none selected";
-      panelTitle.textContent = "No transaction loaded";
-      panelSubtitle.textContent = "Choose a scenario card below or click the arrows above";
-      metricScore.textContent = "--";
-      metricRisk.textContent = "Waiting";
-      metricLedger.textContent = "--";
-      metricFee.textContent = "--";
-      metricAlerts.textContent = "--";
-      dossierSub.textContent = "No active dossier.";
-      dossierBody.innerHTML =
-        '<div class="state-box"><h3>No audit dossier loaded</h3>' +
-        '<p>Select a transaction scenario above to inspect decoded operations, predicted asset movements, and Horizon readiness.</p></div>';
-    }
-
-    function renderErrorState(presetId, message) {
-      lastReport = null;
-      const cleanMsg = String(message || "request failed").replace(/\\.+$/, "");
-      rawJsonPre.textContent = "";
-      rawJsonBox.classList.add("hidden");
-      toggleJsonBtn.setAttribute("aria-expanded", "false");
-      setControlsEnabled(false);
-      rerunBtn.disabled = false;
-
-      verdictCanvas.className = "verdict-canvas do_not_sign";
-      canvasSeal.textContent = "REQUEST FAILED";
-      canvasHeroNum.textContent = "Simulation unreachable";
-      canvasSub.textContent = cleanMsg + ". Click Re-run simulation to retry.";
-      dossierBody.innerHTML =
-        '<div class="state-box" role="alert"><h3>Simulation request failed</h3>' +
-        '<p>Could not complete the check for <code>' + esc(presetId) + '</code>: ' + esc(cleanMsg) + '. Use "Re-run simulation" above to try again.</p></div>';
-    }
-
-    function renderReport(data, presetId) {
-      lastReport = data;
-      rawJsonPre.textContent = JSON.stringify(data, null, 2);
-      rawStatus.textContent = "HTTP 200";
-      setControlsEnabled(true);
-
-      const preset = PRESETS.find((p) => p.id === presetId) || PRESETS[0];
-      const rec = data.recommendation || "review_required";
-      const recText = rec === "safe_to_sign" ? "SAFE TO SIGN" : rec === "do_not_sign" ? "DO NOT SIGN" : "REVIEW REQUIRED";
-      const sim = data.simulation || {};
-      const ops = data.operations || [];
-      const diffs = data.balanceChanges || [];
-      const cps = data.counterparties || [];
-      const alerts = [
-        ...(data.policyViolations || []).map((v) => ({ ...v, group: "POLICY" })),
-        ...(data.findings || []).map((f) => ({ ...f, group: "SECURITY" })),
-      ];
-
-      /* Update Hero Visual Canvas */
-      verdictCanvas.className = "verdict-canvas " + rec;
-      canvasSeal.textContent = "VERDICT: " + recText;
-      canvasLedger.textContent = sim.latestLedger ? "Ledger #" + sim.latestLedger : (data.envelopeType || "transaction");
-
-      const nonFeeOut = diffs.filter((d) => d.direction === "out" && d.source !== "fee" && d.source !== "tx_fee");
-      const firstOut = nonFeeOut.find((d) => d.asset !== "XLM") || nonFeeOut[0] || null;
-      if (sim.status === "reverted") {
-        canvasHeroNum.textContent = "VM REVERTED";
-      } else if (firstOut) {
-        canvasHeroNum.textContent = firstOut.delta + " " + firstOut.asset;
-      } else if (alerts[0]) {
-        canvasHeroNum.textContent = alerts[0].code;
-      } else if (diffs[0]) {
-        canvasHeroNum.textContent = diffs[0].delta + " " + diffs[0].asset;
-      } else {
-        canvasHeroNum.textContent = recText;
-      }
-      canvasSub.textContent = data.explanation || "";
-
-      const flowRows = [];
-      flowRows.push('<div class="flow-row"><span class="flow-k">Source</span><span class="flow-v">' + esc(shortAddr(data.source)) + '</span></div>');
-      if (data.x402Payment) {
-        flowRows.push('<div class="flow-row"><span class="flow-k">Token Contract</span><span class="flow-v">' + esc(shortAddr(data.x402Payment.contractId)) + (data.x402Payment.isOfficialUsdcSac ? " (Official USDC)" : " (Non-USDC)") + '</span></div>');
-        flowRows.push('<div class="flow-row"><span class="flow-k">Recipient</span><span class="flow-v">' + esc(shortAddr(data.x402Payment.to)) + '</span></div>');
-      } else if (ops[0]) {
-        flowRows.push('<div class="flow-row"><span class="flow-k">Primary Op</span><span class="flow-v">' + esc(ops[0].type) + ' (' + ops.length + ' total)</span></div>');
-      }
-      if (alerts.length > 0) {
-        flowRows.push('<div class="flow-row"><span class="flow-k">Top Blocker</span><span class="flow-v">' + esc(alerts[0].code) + '</span></div>');
-      }
-      canvasFlow.innerHTML = flowRows.join("");
-      canvasFoot.innerHTML =
-        '<span>Soroban VM: ' + esc(sim.status || "n/a") + '</span>' +
-        '<span>Horizon checks: ' + cps.length + '</span>' +
-        '<span>Alerts: ' + alerts.length + '</span>';
-
-      /* Update Right Bid-Style Metric Panel */
-      const tone = rec === "safe_to_sign" ? "safe" : rec === "review_required" ? "warn" : "danger";
-      panelAvatar.className = "status-avatar " + tone;
-      panelAvatar.textContent = rec === "safe_to_sign" ? "SAFE" : rec === "review_required" ? "WARN" : "STOP";
-      panelPresetId.textContent = presetId || "custom";
-      panelTitle.textContent = preset ? preset.title : "Transaction Audit";
-      panelSubtitle.textContent = ops.length + " operation(s) · " + (data.envelopeType || "transaction");
-      metricScore.textContent = String(data.riskScore ?? 0);
-      metricRisk.textContent = (data.riskLevel || "unknown") + " risk";
-      metricLedger.textContent = sim.latestLedger ? String(sim.latestLedger) : "static";
-      metricFee.textContent = sim.minResourceFeeXlm ? Number(sim.minResourceFeeXlm).toFixed(4) : Number(data.feeXlm || 0).toFixed(4);
-      metricAlerts.textContent = String(alerts.length);
-
-      /* Update Full Dossier Section */
-      dossierSub.textContent = preset ? preset.title + " (" + recText + ")" : recText;
-
-      const diffsTable = diffs.length
-        ? '<div class="table-wrap"><table class="clean-table"><thead><tr><th>Account</th><th>Source</th><th class="num">Change</th></tr></thead><tbody>' +
-          diffs.map((d) =>
-            '<tr><td class="addr-mono">' + esc(shortAddr(d.address)) + '</td>' +
-            '<td class="mono" style="font-size:0.76rem;color:var(--ink-muted)">' + esc(d.source) + '</td>' +
-            '<td class="num mono ' + (d.direction === "out" ? "delta-out" : "delta-in") + '">' + esc(d.delta) + ' ' + esc(d.asset) + '</td></tr>'
-          ).join("") + '</tbody></table></div>'
-        : '<p style="margin:0;color:var(--ink-muted);font-size:0.86rem">No asset movements predicted (reverted or no transfers).</p>';
-
-      const alertsHtml = alerts.length
-        ? '<ul class="list-rows">' + alerts.map((a) => {
-            const cls = a.severity === "low" ? "warn" : "danger";
-            return '<li><div><div>' + esc(a.message) + '</div><div class="row-sub">' + esc(a.group) + ' / ' + esc(a.code) + '</div></div>' +
-              '<span class="badge ' + cls + '">' + esc(String(a.severity).toUpperCase()) + '</span></li>';
-          }).join("") + '</ul>'
-        : '<p style="margin:0;color:var(--safe-ink);font-size:0.88rem;font-weight:600">Zero security findings and zero policy violations.</p>';
-
-      const opsHtml = ops.length
-        ? '<ul class="list-rows">' + ops.map((op) =>
-            '<li><div><div>' + esc(op.summary || op.type) + '</div><div class="row-sub">source ' + esc(shortAddr(op.source)) + '</div></div>' +
-            '<span class="badge cobalt">' + esc(op.type) + '</span></li>'
-          ).join("") + '</ul>'
-        : '<p style="margin:0;color:var(--ink-muted);font-size:0.86rem">No operations decoded.</p>';
-
-      const cpTable = cps.length
-        ? '<div class="table-wrap"><table class="clean-table"><thead><tr><th>Destination</th><th>Readiness</th><th class="num">Status</th></tr></thead><tbody>' +
-          cps.map((c) => {
-            const active = c.status === "active";
-            const unavailable = c.status === "unavailable";
-            const detail = active
-              ? 'XLM ' + esc(c.xlmBalance) + ', USDC trustline: ' + (c.hasUsdcTrustline ? 'yes' : 'missing') + ', signers: ' + esc(c.signersCount)
-              : unavailable
-                ? 'Horizon lookup unavailable (' + esc(c.error || "timeout") + ')'
-                : 'Account does not exist on-chain (unfunded)';
-            const bCls = active ? "safe" : unavailable ? "warn" : "danger";
-            return '<tr><td class="addr-mono">' + esc(shortAddr(c.address)) + '</td><td>' + detail + '</td>' +
-              '<td class="num"><span class="badge ' + bCls + '">' + esc(String(c.status || "unknown").toUpperCase()) + '</span></td></tr>';
-          }).join("") + '</tbody></table></div>'
-        : '<p style="margin:0;color:var(--ink-muted);font-size:0.86rem">No external Horizon destination checks required.</p>';
-
-      const revertHtml = sim.error
-        ? '<div class="revert-banner" role="alert"><strong>Soroban VM revert:</strong> ' + esc(sim.error) + '</div>'
-        : '';
-
-      dossierBody.innerHTML =
-        revertHtml +
-        '<div class="detail-grid">' +
-          '<div class="sub-panel"><h3>Predicted Asset Movements <span class="sub-hint">' + esc(sim.status || "skipped") + '</span></h3>' + diffsTable + '</div>' +
-          '<div class="sub-panel"><h3>Findings and Policy Violations <span class="sub-hint">' + alerts.length + ' item(s)</span></h3>' + alertsHtml + '</div>' +
-          '<div class="sub-panel"><h3>Decoded Operations <span class="sub-hint">' + esc(data.envelopeType || "") + '</span></h3>' + opsHtml + '</div>' +
-          '<div class="sub-panel"><h3>Horizon Counterparty Readiness <span class="sub-hint">' + cps.length + ' account(s)</span></h3>' + cpTable + '</div>' +
-        '</div>';
-    }
-
-    async function runPreset(id) {
-      const idx = PRESETS.findIndex((p) => p.id === id);
-      if (idx >= 0) currentIndex = idx;
-      currentPreset = id;
-      updatePresetSelection(id);
-      setControlsEnabled(false);
-
-      const preset = PRESETS[currentIndex];
-      panelPresetId.textContent = id;
-      if (preset) panelTitle.textContent = preset.title;
-      verdictCanvas.className = "verdict-canvas neutral";
-      canvasSeal.textContent = "SIMULATING";
-      canvasHeroNum.textContent = "Running check...";
-      canvasSub.textContent = "Executing Soroban RPC simulation and Horizon account checks for " + id + "...";
-      dossierBody.innerHTML =
-        '<div class="state-box"><h3>Running simulation</h3>' +
-        '<p>Contacting Soroban RPC and Horizon for <code>' + esc(id) + '</code>...</p></div>';
-
-      try {
-        const res = await fetch("/demo/audit-xdr", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ preset: id }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-        renderReport(data, id);
-      } catch (err) {
-        renderErrorState(id, err.message);
-      }
-    }
-
-    PRESETS.forEach((p, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "preset-card";
-      btn.dataset.id = p.id;
-      btn.setAttribute("aria-pressed", "false");
-      btn.innerHTML =
-        '<div class="preset-left">' +
-          '<div class="status-avatar ' + tagTone(p.tag) + '">' + esc(tagShort(p.tag)) + '</div>' +
-          '<div class="preset-copy">' +
-            '<div class="preset-title">' + esc(p.title) + '</div>' +
-            '<div class="preset-sub">' + esc(p.summary) + '</div>' +
-          '</div>' +
-        '</div>' +
-        '<span class="preset-action" aria-hidden="true">+</span>';
-      btn.addEventListener("click", () => {
-        currentIndex = idx;
-        runPreset(p.id);
-      });
-      presetGrid.appendChild(btn);
-    });
-
-    prevBtn.addEventListener("click", () => {
-      currentIndex = (currentIndex - 1 + PRESETS.length) % PRESETS.length;
-      runPreset(PRESETS[currentIndex].id);
-    });
-    nextBtn.addEventListener("click", () => {
-      currentIndex = (currentIndex + 1) % PRESETS.length;
-      runPreset(PRESETS[currentIndex].id);
-    });
-    clearBtn.addEventListener("click", renderEmptyState);
-    rerunBtn.addEventListener("click", () => { if (currentPreset) runPreset(currentPreset); });
-
-    toggleJsonBtn.addEventListener("click", () => {
-      const willShow = rawJsonBox.classList.contains("hidden");
-      rawJsonBox.classList.toggle("hidden", !willShow);
-      toggleJsonBtn.setAttribute("aria-expanded", willShow ? "true" : "false");
-      toggleJsonBtn.textContent = willShow ? "Hide raw JSON" : "Show raw JSON";
-    });
-    copyJsonBtn.addEventListener("click", () => copyText(rawJsonPre.textContent, copyJsonBtn));
-
+    const heroCanvas = document.getElementById("heroCanvas");
+    const heroSeal = document.getElementById("heroSeal");
+    const heroChallenge = document.getElementById("heroChallenge");
+    const heroAvatar = document.getElementById("heroAvatar");
+    const heroProbeBtn = document.getElementById("heroProbeBtn");
     const probeBtn = document.getElementById("probeBtn");
-    const probeOut = document.getElementById("probeOut");
-    const probeState = document.getElementById("probeState");
+    const clearProbeBtn = document.getElementById("clearProbeBtn");
     const copyProbeBtn = document.getElementById("copyProbeBtn");
+    const probeState = document.getElementById("probeState");
+    const probeOut = document.getElementById("probeOut");
+    const copySchemaBtn = document.getElementById("copySchemaBtn");
+    const schemaPre = document.getElementById("schemaPre");
 
+    copySchemaBtn.addEventListener("click", () => copyText(schemaPre.textContent, copySchemaBtn));
     copyProbeBtn.addEventListener("click", () => copyText(probeOut.textContent, copyProbeBtn));
-    probeBtn.addEventListener("click", async () => {
+
+    function resetProbe() {
+      heroCanvas.className = "verdict-canvas";
+      heroSeal.textContent = "X402 ENDPOINT READY";
+      heroChallenge.textContent = "HTTP 402 (exact scheme)";
+      heroAvatar.className = "status-avatar cobalt";
+      heroAvatar.textContent = "X402";
+      probeState.textContent = "Waiting for request";
+      probeOut.textContent = DEFAULT_PROBE_MSG;
+      copyProbeBtn.disabled = true;
+      clearProbeBtn.disabled = true;
+    }
+
+    clearProbeBtn.addEventListener("click", resetProbe);
+
+    async function runProbe(scrollToOutput) {
+      heroProbeBtn.disabled = true;
       probeBtn.disabled = true;
       copyProbeBtn.disabled = true;
+      clearProbeBtn.disabled = true;
+      heroCanvas.className = "verdict-canvas";
+      heroSeal.textContent = "REQUESTING QUOTE";
       probeState.textContent = "Contacting " + PAID_ROUTE + "...";
-      probeOut.textContent = "Sending unpaid POST " + PAID_ROUTE + " to retrieve x402 quote...";
+      probeOut.textContent = "Sending unpaid POST " + PAID_ROUTE + " to inspect the payment-required header...";
+      if (scrollToOutput) {
+        document.getElementById("probe").scrollIntoView({ behavior: "smooth" });
+      }
       try {
         const xdrVal = document.getElementById("customXdr").value.trim();
         const res = await fetch(PAID_ROUTE, {
@@ -1496,20 +1112,34 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
         });
         const hdr = res.headers.get("payment-required");
         const decoded = hdr ? JSON.parse(atob(hdr)) : null;
+        const firstAccept = decoded?.accepts?.[0] ?? {};
+        heroCanvas.className = "verdict-canvas verified";
+        heroSeal.textContent = "HTTP " + res.status + " VERIFIED";
+        heroChallenge.textContent = "HTTP " + res.status + " (x402 v" + (decoded?.x402Version ?? "2") + ")";
+        heroAvatar.className = "status-avatar safe";
+        heroAvatar.textContent = "402";
         probeState.textContent = "HTTP " + res.status + " Payment Required";
         probeOut.textContent =
           "HTTP " + res.status + " Payment Required (x402 v" + (decoded?.x402Version ?? "2") + ")\\n" +
-          JSON.stringify(decoded?.accepts?.[0] ?? {}, null, 2);
+          JSON.stringify(firstAccept, null, 2);
         copyProbeBtn.disabled = false;
+        clearProbeBtn.disabled = false;
       } catch (err) {
+        heroCanvas.className = "verdict-canvas error";
+        heroSeal.textContent = "REQUEST FAILED";
+        heroAvatar.className = "status-avatar danger";
+        heroAvatar.textContent = "ERR";
         probeState.textContent = "Probe failed";
         probeOut.textContent = "Probe error: " + err.message + ". Verify the server is running and retry.";
+        clearProbeBtn.disabled = false;
       } finally {
+        heroProbeBtn.disabled = false;
         probeBtn.disabled = false;
       }
-    });
+    }
 
-    if (currentPreset) runPreset(currentPreset);
+    heroProbeBtn.addEventListener("click", () => runProbe(true));
+    probeBtn.addEventListener("click", () => runProbe(false));
   </script>
 </body>
 </html>`;

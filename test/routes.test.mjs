@@ -462,7 +462,7 @@ test("without a payment, the paid route answers 402 and the facilitator is not a
   });
 });
 
-test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.json), and preset demo work without payment", async () => {
+test("free workbench (HTML) and JSON discovery (/, /agent.json, /health, /openapi.json) work without payment", async () => {
   await withSeller("stellar:testnet", async ({ base, payTo, facilitator }) => {
     const htmlRes = await fetch(`${base}/`, { headers: { accept: "text/html" } });
     assert.equal(htmlRes.status, 200);
@@ -470,6 +470,7 @@ test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.
     assert.match(html, /Inspect, simulate, and guard every Stellar transaction/);
     assert.match(html, /id="themeToggle"/);
     assert.match(html, /for="customXdr"/);
+    assert.ok(!html.includes("/demo/audit-xdr"), "HTML must not reference removed demo endpoint");
     assert.ok(!html.includes("\u2014"), "HTML must contain zero em dashes (antislop R-02)");
 
     const jsonRoot = await fetch(`${base}/`, { headers: { accept: "application/json" } });
@@ -484,22 +485,16 @@ test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.
 
     const specRes = await fetch(`${base}/openapi.json`);
     assert.equal(specRes.status, 200);
-    assert.equal((await specRes.json()).paths[ROUTE].post["x-payment-info"].payTo, payTo);
+    const spec = await specRes.json();
+    assert.equal(spec.paths[ROUTE].post["x-payment-info"].payTo, payTo);
+    assert.equal(spec.paths["/demo/audit-xdr"], undefined);
 
-    const demoOk = await fetch(`${base}/demo/audit-xdr`, {
+    const demoGone = await fetch(`${base}/demo/audit-xdr`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ preset: "account-merge-trap" }),
+      body: JSON.stringify({ preset: "safe-x402" }),
     });
-    assert.equal(demoOk.status, 200);
-    assert.equal((await demoOk.json()).recommendation, "do_not_sign");
-
-    const demoBad = await fetch(`${base}/demo/audit-xdr`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ preset: "custom-attempt" }),
-    });
-    assert.equal(demoBad.status, 400);
+    assert.equal(demoGone.status, 404);
 
     assert.deepEqual(facilitator.calls, { verify: 0, settle: 0 });
   });
