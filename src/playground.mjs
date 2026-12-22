@@ -154,7 +154,6 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     /* Top Gallery Header */
     .topbar {
       background: var(--bg);
-      border-bottom: 1px solid var(--border);
     }
     .topbar-inner {
       max-width: 1120px;
@@ -512,7 +511,6 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     /* Section 2: Protocol 3-col split with pastel tiles */
     .protocol-band {
       padding: clamp(44px, 6vw, 72px) 0;
-      border-top: 1px solid var(--border);
     }
     .protocol-grid {
       display: grid;
@@ -557,8 +555,6 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     .gray-band {
       background: var(--band);
       padding: clamp(44px, 6vw, 68px) 0;
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
     }
     .band-head {
       display: flex;
@@ -693,7 +689,6 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
 
     /* Footer */
     footer {
-      border-top: 1px solid var(--border);
       padding: 28px 0 44px;
       background: var(--bg);
     }
