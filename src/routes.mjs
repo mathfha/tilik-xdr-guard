@@ -63,9 +63,17 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 
-export function createRoutes({ facilitatorClient, network, payTo, fetchImpl = globalThis.fetch, rpcUrl, horizonUrl }) {
+export function createRoutes({
+  facilitatorClient,
+  network,
+  payTo,
+  fetchImpl = globalThis.fetch,
+  rpcUrl,
+  horizonUrl,
+  paidRateLimit = { limit: 120, windowMs: 60_000 },
+}) {
   const router = express.Router();
-  const paidLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
+  const paidLimiter = createRateLimiter(paidRateLimit);
   const auditGate = createConcurrencyGate(4);
   router.use((_req, res, next) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.set(name, value);
@@ -111,6 +119,10 @@ export function createRoutes({ facilitatorClient, network, payTo, fetchImpl = gl
   // Free: OpenAPI 3.1 discovery document with x-payment-info.
   router.get("/openapi.json", (_req, res) => res.json(openApiSpec));
 
+  // Rate-limit paid requests BEFORE x402 verification so invalid payment-signature spam
+  // cannot flood the upstream facilitator /verify endpoint.
+  router.post(ROUTE, paidLimiter);
+
   router.use(
     paymentMiddlewareFromConfig(
       {
@@ -124,7 +136,7 @@ export function createRoutes({ facilitatorClient, network, payTo, fetchImpl = gl
   );
 
   // Paid: decode, simulate on Soroban RPC, inspect counterparties on Horizon, and security-audit any Stellar XDR.
-  router.post(ROUTE, paidLimiter, express.json({ limit: "32kb" }), async (req, res, next) => {
+  router.post(ROUTE, express.json({ limit: "32kb" }), async (req, res, next) => {
     try {
       let report;
       await auditGate(req, res, async () => {

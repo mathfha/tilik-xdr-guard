@@ -8,14 +8,14 @@ import fs from "node:fs";
 import express from "express";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { LIFETIME_SECONDS, PRICE, ROUTE, createRoutes } from "./src/routes.mjs";
-import { SettingsError, chooseFacilitator, payToFor, readListen, readNetwork } from "./src/settings.mjs";
+import { SettingsError, chooseFacilitator, payToFor, readListen, readNetwork, readTrustProxy } from "./src/settings.mjs";
 
 function stop(message) {
   console.error(`seller: ${message}`);
   process.exit(2);
 }
 
-let network, facilitator, payTo, environmentName, listen;
+let network, facilitator, payTo, environmentName, listen, trustProxy;
 try {
   network = readNetwork(process.env);
   facilitator = chooseFacilitator(network, process.env.OZ_API_KEY);
@@ -25,6 +25,7 @@ try {
   const config = JSON.parse(fs.readFileSync(new URL("./wasit.config.json", import.meta.url), "utf8"));
   ({ payTo, environment: environmentName } = payToFor(config, network));
   listen = readListen(process.env, network);
+  trustProxy = readTrustProxy(process.env);
 } catch (error) {
   if (error instanceof SettingsError) stop(error.message);
   if (error instanceof SyntaxError) stop("wasit.config.json is not valid JSON.");
@@ -63,6 +64,7 @@ console.log(
 
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", trustProxy);
 app.use(createRoutes({ facilitatorClient, network, payTo }));
 if (listen.host === "0.0.0.0") {
   console.log("seller: HOST=0.0.0.0 exposes this server on all interfaces; put it behind TLS/a reverse proxy in production.");

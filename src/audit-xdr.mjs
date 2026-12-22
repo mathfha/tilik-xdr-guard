@@ -963,13 +963,22 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
     const byAddr = new Map(counterparties.map((c) => [c.address, c]));
     const usdcAmountByDest = new Map();
     const fundingNotCreateTo = new Set();
+    const createdInTx = new Set();
+    const mustExistTo = new Set();
     const addUsdc = (addr, units) => {
       const key = normalizeStellarAddress(addr);
       usdcAmountByDest.set(key, (usdcAmountByDest.get(key) ?? 0n) + units);
     };
     for (const [index, op] of innerTx.operations.entries()) {
       const details = operations[index]?.details ?? {};
-      for (const dest of operationDestinations(op, details)) fundingNotCreateTo.add(dest);
+      if (op.type === "createAccount") {
+        if (details.destination) createdInTx.add(details.destination);
+      } else {
+        for (const dest of operationDestinations(op, details)) {
+          fundingNotCreateTo.add(dest);
+          if (!createdInTx.has(dest)) mustExistTo.add(dest);
+        }
+      }
       if (op.type === "payment" && isOfficialUsdcAsset(op.asset, targetNetwork)) addUsdc(op.destination, decimalStringToBaseUnits(op.amount));
       if (op.type === "createClaimableBalance" && isOfficialUsdcAsset(op.asset, targetNetwork))
         for (const c of details.claimants ?? []) addUsdc(c, decimalStringToBaseUnits(op.amount));
@@ -977,7 +986,9 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
     }
     for (const tr of simulation?.transfers ?? []) {
       if (tr.to && protectedSet.has(normalizeStellarAddress(tr.from ?? ""))) {
-        fundingNotCreateTo.add(normalizeStellarAddress(tr.to));
+        const dest = normalizeStellarAddress(tr.to);
+        fundingNotCreateTo.add(dest);
+        if (!createdInTx.has(dest)) mustExistTo.add(dest);
         if (tr.isOfficialUsdcSac) addUsdc(tr.to, BigInt(tr.amountBaseUnits));
       }
     }
@@ -987,7 +998,7 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
       if (info.status === "unavailable") {
         add("HORIZON_UNAVAILABLE", "high", 40,
           `Horizon check for counterparty ${addr} was unavailable (${info.error ?? "lookup failed"}); readiness is unverified.`);
-      } else if (info.status === "unfunded") {
+      } else if (info.status === "unfunded" && mustExistTo.has(addr)) {
         add("RECIPIENT_UNFUNDED", "high", 60,
           `Horizon check: recipient ${addr} does not exist on ${targetNetwork} (unfunded account; transfer will fail).`);
       } else if (info.status === "active" && usdcAmountByDest.has(addr)) {

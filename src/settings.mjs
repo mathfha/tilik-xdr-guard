@@ -93,12 +93,28 @@ export function payToFor(config, network) {
  */
 export const DEFAULT_PORT = { "stellar:testnet": 4413, "stellar:pubnet": 4414 };
 
-/** PORT (default: the network's port) and HOST (default 127.0.0.1: nothing outside your computer can reach it). */
+/** PORT (default: the network's port) and HOST (default 127.0.0.1 locally; 0.0.0.0 when NETLIFY is set). */
 export function readListen(env, network = "stellar:testnet") {
   const port = env.PORT === undefined || String(env.PORT).trim() === "" ? DEFAULT_PORT[network] : Number(env.PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new SettingsError("PORT must be a whole number from 1 to 65535.");
   }
-  const host = String(env.HOST ?? "").trim() || "127.0.0.1";
+  const defaultHost = String(env.NETLIFY ?? "").trim() ? "0.0.0.0" : "127.0.0.1";
+  const host = String(env.HOST ?? "").trim() || defaultHost;
   return { port, host };
+}
+
+/**
+ * TRUST_PROXY: Express `trust proxy` hop count. Defaults to 1 so deployments behind a reverse proxy
+ * (Netlify, Cloudflare, nginx) isolate rate-limit buckets by real client IP; set 0 or false to disable.
+ */
+export function readTrustProxy(env) {
+  const raw = String(env.TRUST_PROXY ?? "").trim().toLowerCase();
+  if (raw === "" || raw === "true") return 1;
+  if (raw === "0" || raw === "false" || raw === "off") return false;
+  const hops = Number(raw);
+  if (!Number.isInteger(hops) || hops < 1 || hops > 10) {
+    throw new SettingsError("TRUST_PROXY must be 0, false, true, or a whole number from 1 to 10.");
+  }
+  return hops;
 }

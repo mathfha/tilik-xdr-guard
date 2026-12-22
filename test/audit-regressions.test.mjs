@@ -165,6 +165,31 @@ test("C1: createAccount startingBalance is modeled in balanceChanges and finding
   assert.ok(report.balanceChanges.some((c) => c.address === ATTACKER && c.delta === "+500.0000000"));
 });
 
+test("createAccount to a brand-new unfunded destination does not falsely trigger RECIPIENT_UNFUNDED", async () => {
+  const fresh = Keypair.random().publicKey();
+  const createOnly = buildXdr([Operation.createAccount({ destination: fresh, startingBalance: "2" })]);
+  const report = await auditLive(createOnly, { horizon: { [fresh]: 404 } });
+  assert.equal(report.counterparties[0].status, "unfunded");
+  assert.ok(!codes(report).has("RECIPIENT_UNFUNDED"));
+  assert.equal(report.recommendation, "safe_to_sign");
+
+  const createThenPay = buildXdr([
+    Operation.createAccount({ destination: fresh, startingBalance: "2" }),
+    Operation.payment({ destination: fresh, asset: Asset.native(), amount: "5" }),
+  ]);
+  const followUp = await auditLive(createThenPay, { horizon: { [fresh]: 404 } });
+  assert.ok(!codes(followUp).has("RECIPIENT_UNFUNDED"));
+  assert.equal(followUp.recommendation, "safe_to_sign");
+
+  const payBeforeCreate = buildXdr([
+    Operation.payment({ destination: fresh, asset: Asset.native(), amount: "5" }),
+    Operation.createAccount({ destination: fresh, startingBalance: "2" }),
+  ]);
+  const wrongOrder = await auditLive(payBeforeCreate, { horizon: { [fresh]: 404 } });
+  assert.ok(codes(wrongOrder).has("RECIPIENT_UNFUNDED"));
+  assert.equal(wrongOrder.recommendation, "do_not_sign");
+});
+
 // H1: typo policy / unknown fields / bad forbidOps
 test("H1: unknown policy and request fields are rejected, bad forbidOps too", () => {
   const xdrString = buildXdr([Operation.payment({ destination: DST, asset: Asset.native(), amount: "1" })]);

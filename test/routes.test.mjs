@@ -157,7 +157,7 @@ function makeMockUpstreamFetch({ rpcResult, horizonAccounts = {} } = {}) {
   };
 }
 
-function standInFacilitator(network) {
+function standInFacilitator(network, { valid = true } = {}) {
   const calls = { verify: 0, settle: 0 };
   const payer = Keypair.random().publicKey();
   return {
@@ -167,7 +167,7 @@ function standInFacilitator(network) {
     },
     async verify() {
       calls.verify += 1;
-      return { isValid: true, payer };
+      return valid ? { isValid: true, payer } : { isValid: false, invalidReason: "invalid_signature" };
     },
     async settle() {
       calls.settle += 1;
@@ -176,15 +176,18 @@ function standInFacilitator(network) {
   };
 }
 
-async function withSeller(network, run, { fetchImpl } = {}) {
+async function withSeller(network, run, { fetchImpl, paidRateLimit, trustProxy = 1, verifyValid = true } = {}) {
   const payTo = Keypair.random().publicKey();
-  const facilitator = standInFacilitator(network);
-  const app = express().use(
+  const facilitator = standInFacilitator(network, { valid: verifyValid });
+  const app = express();
+  if (trustProxy !== undefined) app.set("trust proxy", trustProxy);
+  app.use(
     createRoutes({
       facilitatorClient: facilitator,
       network,
       payTo,
       fetchImpl: fetchImpl ?? makeMockUpstreamFetch(),
+      ...(paidRateLimit ? { paidRateLimit } : {}),
     }),
   );
   const server = app.listen(0, "127.0.0.1");
@@ -498,4 +501,42 @@ test("free workbench (HTML) and JSON discovery (/, /agent.json, /health, /openap
 
     assert.deepEqual(facilitator.calls, { verify: 0, settle: 0 });
   });
+});
+
+test("paid rate limiter runs BEFORE x402 verification and isolates clients behind trust proxy", async () => {
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const required = await challenge(url);
+      const invalidPayload = {
+        x402Version: 2,
+        accepted: required.accepts[0],
+        resource: required.resource,
+        payload: { transaction: "AAAA" },
+      };
+      const sendFrom = (ip) =>
+        fetch(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": ip,
+            "payment-signature": encodePaymentSignatureHeader(invalidPayload),
+          },
+          body: JSON.stringify({ xdr: VALID_XDR }),
+        });
+
+      // Client A hits verify twice, then is throttled BEFORE facilitator.verify is called again.
+      assert.equal((await sendFrom("203.0.113.10")).status, 402);
+      assert.equal((await sendFrom("203.0.113.10")).status, 402);
+      assert.equal((await sendFrom("203.0.113.10")).status, 429);
+      assert.equal((await sendFrom("203.0.113.10")).status, 429);
+      assert.equal(facilitator.calls.verify, 2, "rate-limited spam must not reach facilitator /verify");
+
+      // Client B behind the same reverse proxy gets its own rate-limit bucket via trust proxy.
+      assert.equal((await sendFrom("203.0.113.11")).status, 402);
+      assert.equal(facilitator.calls.verify, 3);
+      assert.equal(facilitator.calls.settle, 0);
+    },
+    { paidRateLimit: { limit: 2, windowMs: 60_000 }, trustProxy: 1, verifyValid: false },
+  );
 });

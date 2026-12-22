@@ -10,6 +10,7 @@ import {
   payToFor,
   readListen,
   readNetwork,
+  readTrustProxy,
 } from "../src/settings.mjs";
 
 const someone = Keypair.random().publicKey();
@@ -95,10 +96,23 @@ test("two environments on one network (local and deployed) are fine with the sam
   assert.throws(() => payToFor(config, "stellar:pubnet"), /environments\.deployed\.pinned\.payTo is still/);
 });
 
-test("PORT defaults to 4413 on testnet and 4414 on mainnet; HOST to 127.0.0.1", () => {
+test("PORT defaults to 4413 on testnet and 4414 on mainnet; HOST to 127.0.0.1 (0.0.0.0 on Netlify)", () => {
   assert.deepEqual(readListen({}), { port: 4413, host: "127.0.0.1" });
   assert.deepEqual(readListen({}, "stellar:testnet"), { port: 4413, host: "127.0.0.1" });
   assert.deepEqual(readListen({}, "stellar:pubnet"), { port: 4414, host: "127.0.0.1" });
+  assert.deepEqual(readListen({ NETLIFY: "true" }), { port: 4413, host: "0.0.0.0" });
+  assert.deepEqual(readListen({ NETLIFY: "true", HOST: "127.0.0.1" }), { port: 4413, host: "127.0.0.1" });
   assert.deepEqual(readListen({ PORT: "8080", HOST: "0.0.0.0" }, "stellar:pubnet"), { port: 8080, host: "0.0.0.0" });
   for (const bad of ["0", "70000", "abc", "1.5"]) assert.throws(() => readListen({ PORT: bad }), SettingsError);
+});
+
+test("TRUST_PROXY defaults to 1 hop, allows disabling or custom hop counts, and rejects bad values", () => {
+  assert.equal(readTrustProxy({}), 1);
+  assert.equal(readTrustProxy({ TRUST_PROXY: "" }), 1);
+  assert.equal(readTrustProxy({ TRUST_PROXY: "true" }), 1);
+  assert.equal(readTrustProxy({ TRUST_PROXY: "2" }), 2);
+  assert.equal(readTrustProxy({ TRUST_PROXY: "0" }), false);
+  assert.equal(readTrustProxy({ TRUST_PROXY: "false" }), false);
+  assert.equal(readTrustProxy({ TRUST_PROXY: "off" }), false);
+  for (const bad of ["-1", "11", "abc", "1.5"]) assert.throws(() => readTrustProxy({ TRUST_PROXY: bad }), SettingsError);
 });
