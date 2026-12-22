@@ -546,14 +546,16 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     }
     .step-item { display: grid; gap: 8px; align-content: start; }
     .tile-icon {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
       display: grid;
       place-items: center;
-      font-family: var(--mono);
-      font-size: 0.82rem;
-      font-weight: 700;
+    }
+    .tile-icon svg, .status-avatar svg {
+      width: 20px;
+      height: 20px;
+      display: block;
     }
     .tile-blue { background: var(--cobalt-soft); color: var(--cobalt-text); }
     .tile-mint { background: var(--safe-bg); color: var(--safe-ink); }
@@ -886,24 +888,32 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
 
         <div class="steps-grid">
           <div class="step-item">
-            <div class="tile-icon tile-blue">01</div>
-            <h3>Submit unsigned XDR</h3>
-            <p>Agent posts a base64 Stellar TransactionEnvelope and optional spending policy to <code>POST ${safeRoute}</code>.</p>
+            <div class="tile-icon tile-blue" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+            </div>
+            <h3>1. Send unsigned XDR</h3>
+            <p>Agent sends a Stellar transaction and optional spending rules to <code>POST ${safeRoute}</code>.</p>
           </div>
           <div class="step-item">
-            <div class="tile-icon tile-rose">402</div>
-            <h3>Receive 402 quote</h3>
-            <p>Tilik returns an x402 v2 challenge quoting ${safePrice} USDC and the pinned <code>payTo</code> recipient.</p>
+            <div class="tile-icon tile-rose" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            </div>
+            <h3>2. Get 402 payment quote</h3>
+            <p>Tilik replies with an x402 quote asking for ${safePrice} USDC to the pinned <code>payTo</code> wallet.</p>
           </div>
           <div class="step-item">
-            <div class="tile-icon tile-mint">VM</div>
-            <h3>Soroban and Horizon</h3>
-            <p>Simulates contract calls on Soroban RPC for reverts and hidden drains, and checks recipients on Horizon.</p>
+            <div class="tile-icon tile-mint" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            </div>
+            <h3>3. Simulate and verify</h3>
+            <p>Dry-runs smart contracts on Soroban RPC and inspects the destination wallet on Horizon.</p>
           </div>
           <div class="step-item">
-            <div class="tile-icon tile-amber">OK</div>
-            <h3>Settle only on HTTP 200</h3>
-            <p>Valid audits settle once and return <code>safe_to_sign</code> or <code>do_not_sign</code>. Refused payloads are never charged.</p>
+            <div class="tile-icon tile-amber" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+            </div>
+            <h3>4. Pay only on valid audit</h3>
+            <p>Settles once on HTTP 200 and returns <code>safe_to_sign</code> or <code>do_not_sign</code>. Invalid requests cost $0.</p>
           </div>
         </div>
       </div>
@@ -913,42 +923,50 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       <div class="container">
         <div class="band-head">
           <div>
-            <h2 class="sec-h2" id="checks-heading" style="margin-bottom:4px">Firewall Inspection Layers</h2>
-            <p class="sec-desc" style="margin:0">Every paid audit executes four verification layers before returning a pre-sign verdict.</p>
+            <h2 class="sec-h2" id="checks-heading" style="margin-bottom:4px">What Tilik Checks</h2>
+            <p class="sec-desc" style="margin:0">Every ${safePrice} audit runs four security checks before telling an AI agent to sign or block.</p>
           </div>
           <a class="btn" href="/agent.json" target="_blank" rel="noopener">Agent discovery JSON</a>
         </div>
 
         <div class="checks-grid">
           <div class="check-card">
-            <div class="status-avatar safe">VM</div>
+            <div class="status-avatar safe" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
+            </div>
             <div class="check-copy">
-              <h3 class="check-title">Soroban RPC Simulation</h3>
-              <p class="check-sub">Executes <code>simulateTransaction</code> to catch on-chain reverts, archived footprints, and hidden inner-contract transfers.</p>
+              <h3 class="check-title">Simulate Before Signing</h3>
+              <p class="check-sub">Dry-runs smart contracts on Soroban to catch failed transactions and hidden fund drains before your key signs.</p>
             </div>
           </div>
 
           <div class="check-card">
-            <div class="status-avatar cobalt">DIFF</div>
+            <div class="status-avatar cobalt" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </div>
             <div class="check-copy">
-              <h3 class="check-title">Predicted Balance Changes</h3>
-              <p class="check-sub">Synthesizes per-account outflows, inflows, and fees from simulated token events and classic operations.</p>
+              <h3 class="check-title">Exact Balance Preview</h3>
+              <p class="check-sub">Shows how much USDC, XLM, and network fee will leave or enter each wallet if the transaction executes.</p>
             </div>
           </div>
 
           <div class="check-card">
-            <div class="status-avatar warn">NET</div>
+            <div class="status-avatar warn" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
+            </div>
             <div class="check-copy">
-              <h3 class="check-title">Horizon Counterparty Checks</h3>
-              <p class="check-sub">Verifies recipient account existence, Circle USDC trustlines, multisig signers, and clawback flags.</p>
+              <h3 class="check-title">Recipient Wallet Check</h3>
+              <p class="check-sub">Verifies on Stellar Horizon that the destination wallet is active, can receive USDC, and has no risky flags.</p>
             </div>
           </div>
 
           <div class="check-card">
-            <div class="status-avatar danger">POL</div>
+            <div class="status-avatar danger" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
             <div class="check-copy">
-              <h3 class="check-title">Deterministic Policy Guardrails</h3>
-              <p class="check-sub">Enforces <code>expectedPayTo</code>, <code>maxAmountUsdc</code>, <code>maxFeeXlm</code>, <code>allowedContracts</code>, and <code>forbidOps</code>.</p>
+              <h3 class="check-title">Spending Limits and Rules</h3>
+              <p class="check-sub">Blocks transactions that break your agent rules, such as wrong recipient, over-budget spend, or account takeover.</p>
             </div>
           </div>
         </div>
