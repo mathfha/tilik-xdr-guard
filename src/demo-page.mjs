@@ -1,3 +1,5 @@
+import { DEMO_LIMITS, DEMO_TRANSFER_USDC } from "./demo.mjs";
+
 export function renderSorobanDemoHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -8,65 +10,115 @@ export function renderSorobanDemoHtml() {
   <title>Live Soroban demo | Tilik</title>
   <script>
     try {
-      const theme = localStorage.getItem("tilik-theme");
+      const theme = new URLSearchParams(location.search).get("theme") || localStorage.getItem("tilik-theme");
       if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
     } catch {}
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
   <style>
     :root {
-      --bg: light-dark(#fff, #0e1117);
+      --bg: light-dark(#f7f8fa, #0e1117);
+      --panel: light-dark(#fff, #161b24);
+      --inset: light-dark(#f4f6fb, #1d2430);
       --ink: light-dark(#111827, #f3f4f6);
       --muted: light-dark(#525b6b, #a3acb9);
-      --surface: light-dark(#f7f8fa, #161b24);
       --line: light-dark(#dfe3ea, #30394b);
       --accent: light-dark(#2e4ce6, #a2b5ff);
+      --accent-surface: light-dark(#eef2ff, #1c2540);
       --green: light-dark(#0e6b47, #6ee7b7);
-      --red: light-dark(#b91c2e, #fda4af);
+      --green-surface: light-dark(#e7f8f0, #0f2920);
+      --red: light-dark(#a72335, #fda4af);
+      --red-surface: light-dark(#fef0f1, #2f151a);
       --mono: "IBM Plex Mono", ui-monospace, monospace;
     }
     *, *::before, *::after { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.55 "DM Sans", system-ui, sans-serif; }
-    .wrap { width: min(100% - 2rem, 67rem); margin-inline: auto; }
-    header { border-bottom: 1px solid var(--line); }
-    nav, .evidence { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; padding-block: .5rem; }
+    .wrap { width: min(100% - 2rem, 68rem); margin-inline: auto; }
+    header { background: var(--panel); border-bottom: 1px solid var(--line); }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; padding-block: .55rem; }
     a { color: var(--accent); text-underline-offset: .2em; }
-    nav a, .evidence a, summary { display: inline-flex; align-items: center; min-height: 44px; }
-    .wordmark { margin-right: auto; color: var(--ink); font-size: 1.3rem; font-weight: 700; text-decoration: none; }
-    main { padding-block: clamp(2rem, 6vw, 5rem) 3rem; }
-    .kicker { color: var(--accent); font: 500 .78rem/1.4 var(--mono); text-transform: uppercase; }
-    h1 { margin: .35rem 0 1rem; font-size: clamp(2.2rem, 6vw, 4.4rem); line-height: 1; letter-spacing: -.06em; text-wrap: balance; }
-    h2 { margin: 0 0 1rem; font-size: 1.25rem; line-height: 1.25; }
-    p { margin: 0 0 1rem; }
-    .intro { max-width: 56ch; color: var(--muted); }
-    .workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 1rem; margin-block: 1.75rem; }
-    .panel { padding: clamp(1rem, 3vw, 1.65rem); border: 1px solid var(--line); border-radius: 1rem; min-width: 0; }
-    .result { background: var(--surface); }
-    fieldset { margin: 1rem 0; padding: 0; border: 0; min-width: 0; }
-    legend { margin-bottom: .4rem; font-weight: 600; }
-    label { min-height: 44px; display: flex; align-items: center; gap: .65rem; }
-    input { accent-color: var(--accent); }
+    nav a { display: inline-flex; align-items: center; min-height: 44px; }
+    .wordmark { margin-right: auto; color: var(--ink); font-size: 1.35rem; font-weight: 700; text-decoration: none; }
+    .wordmark span { color: var(--accent); }
+    .back { color: var(--ink); padding-inline: .75rem; border: 1px solid var(--line); border-radius: .55rem; text-decoration: none; }
+    .back:hover { background: var(--inset); }
+    main { padding-block: clamp(1.8rem, 5vw, 3.7rem) 2rem; }
+    .kicker { color: var(--accent); margin-bottom: .6rem; font: 500 .78rem/1.4 var(--mono); text-transform: uppercase; }
+    h1 { margin: 0 0 .8rem; font-size: clamp(2rem, 5.4vw, 3.6rem); line-height: 1.05; letter-spacing: -.045em; text-wrap: balance; }
+    h2, h3 { margin: 0; line-height: 1.3; }
+    h2 { font-size: 1.25rem; letter-spacing: -.02em; }
+    h3 { font-size: .97rem; }
+    p { margin: 0; }
+    .intro { max-width: 63ch; color: var(--muted); }
+    .workbench { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr); gap: 1rem; margin-block: 1.6rem; align-items: start; }
+    .panel {
+      padding: clamp(1rem, 2.8vw, 1.6rem); border: 1px solid var(--line);
+      border-radius: 1rem; min-width: 0; background: var(--panel);
+    }
+    .transaction {
+      margin-block: .9rem 1rem; padding: .85rem 1rem; border-radius: .65rem; background: var(--accent-surface);
+    }
+    .transaction-caption, .metric-label { color: var(--muted); font-size: .85rem; }
+    .amount { font: 500 clamp(1.4rem, 3.2vw, 1.85rem)/1.35 var(--mono); letter-spacing: -.04em; }
+    .amount small { color: var(--accent); font: 500 .88rem var(--mono); letter-spacing: normal; }
+    fieldset { margin: 0 0 1rem; padding: 0; border: 0; min-width: 0; }
+    legend { margin-bottom: .55rem; padding: 0; font-weight: 600; }
+    .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+    .option {
+      display: flex; align-items: flex-start; gap: .5rem; padding: .6rem;
+      min-height: 44px; border: 1px solid var(--line); border-radius: .55rem; cursor: pointer;
+    }
+    .option:hover, .option:has(:checked) { border-color: var(--accent); background: var(--accent-surface); }
+    .option input { flex: none; width: .95rem; height: .95rem; margin: .24em 0 0; accent-color: var(--accent); }
+    .option small { display: block; color: var(--muted); font-size: .78rem; }
     button {
-      border: 0; min-height: 44px; padding: .55rem 1.1rem; border-radius: .55rem;
+      width: 100%; min-height: 44px; padding: .55rem 1.1rem; border: 0; border-radius: .55rem;
       background: #2e4ce6; color: #fff; font: inherit; font-weight: 600; cursor: pointer;
     }
-    button:disabled { opacity: .7; cursor: wait; }
+    button:hover:not(:disabled) { background: #243ecc; }
+    button:disabled { opacity: .75; cursor: wait; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .option:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .option input:focus-visible { outline-offset: 2px; }
     .muted, #status { color: var(--muted); }
-    #status { min-height: 1.6em; }
-    #verdict { margin-bottom: .5rem; font: 600 1.1rem/1.4 var(--mono); overflow-wrap: anywhere; }
-    #verdict[data-result="safe_to_sign"] { color: var(--green); }
-    #verdict[data-result="do_not_sign"] { color: var(--red); }
-    dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 1rem 0; }
-    dt { color: var(--muted); font-size: .82rem; }
-    dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
-    ul { padding-left: 1.2em; overflow-wrap: anywhere; }
-    code, pre { font-family: var(--mono); }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; }
-    li + li { margin-top: .35rem; }
-    summary { cursor: pointer; color: var(--accent); }
-    .evidence { border-top: 1px solid var(--line); }
-    @media (max-width: 680px) { .workbench { grid-template-columns: minmax(0, 1fr); } }
+    #status { margin-top: .3rem; font-size: .88rem; }
+    #status[data-error] { color: var(--red); }
+    .comparison, .findings { margin-top: 1rem; padding: .95rem 1rem; border-radius: .65rem; background: var(--inset); }
+    .comparison-head { display: flex; flex-wrap: wrap; gap: .35rem .8rem; align-items: center; justify-content: space-between; margin-bottom: .7rem; }
+    .preview-verdict { font-size: .84rem; font-weight: 600; color: var(--green); }
+    .comparison[data-over] .preview-verdict { color: var(--red); }
+    .bar-label { display: flex; flex-wrap: wrap; gap: .25rem 1rem; justify-content: space-between; font-size: .87rem; }
+    .bar-label output, .bar-label strong { font: 500 .84rem/1.6 var(--mono); }
+    .bar { height: .42rem; margin: .32rem 0 .65rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
+    .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .comparison[data-over] .bar--transfer span { background: var(--red); }
+    #verdict {
+      margin-top: .9rem; padding: .6rem .75rem; border-radius: .55rem; background: var(--inset);
+      font-weight: 700; overflow-wrap: anywhere;
+    }
+    #verdict[data-result="safe_to_sign"] { color: var(--green); background: var(--green-surface); }
+    #verdict[data-result="do_not_sign"] { color: var(--red); background: var(--red-surface); }
+    dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: .75rem 0 1rem; }
+    dl div { padding: .6rem .75rem; border-radius: .5rem; background: var(--inset); }
+    dd { margin: 0; font: 500 .88rem/1.45 var(--mono); overflow-wrap: anywhere; }
+    ul { padding-left: 1.1rem; margin: .45rem 0 0; overflow-wrap: anywhere; font-size: .88rem; }
+    li + li { margin-top: .4rem; }
+    #changes { padding: 0; list-style: none; }
+    .balance-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem 1rem; padding: .42rem 0; border-bottom: 1px solid var(--line); }
+    .balance-row + .balance-row { margin-top: 0; }
+    .balance-row strong { font: 500 .86rem/1.5 var(--mono); }
+    .balance-row span { color: var(--muted); }
+    #balance-note { margin-top: .5rem; font-size: .88rem; }
+    pre { padding: .75rem; margin-top: 0; border-radius: .55rem; background: var(--inset); white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.55 var(--mono); }
+    details { margin-top: .65rem; }
+    summary { cursor: pointer; color: var(--accent); padding: .65rem 0; min-height: 44px; }
+    .evidence { border-top: 1px solid var(--line); font-size: .9rem; }
+    .evidence a { color: var(--muted); }
+    .evidence a:hover { color: var(--accent); }
+    @media (max-width: 720px) { .workbench { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 360px) { .options { grid-template-columns: minmax(0, 1fr); } }
     @media (prefers-reduced-motion: no-preference) {
       button { transition: scale 120ms ease; }
       button:active:not(:disabled) { scale: .96; }
@@ -76,41 +128,62 @@ export function renderSorobanDemoHtml() {
 <body>
   <header>
     <nav class="wrap" aria-label="Primary">
-      <a class="wordmark" href="/">Tilik.</a>
-      <a href="/">Back to workbench</a>
+      <a class="wordmark" href="/">Tilik<span>.</span></a>
+      <a class="back" href="/">← Back to workbench</a>
     </nav>
   </header>
   <main class="wrap">
     <p class="kicker">Stellar testnet · Live RPC</p>
     <h1>Simulate a Soroban transfer</h1>
-    <p class="intro">Preview a 0.01 USDC transfer and see how Tilik’s spending policy changes the verdict. This demo is free and uses an unsigned testnet transaction.</p>
+    <p class="intro">Choose a spending limit and see how Tilik evaluates an unsigned transfer. Free to run, and no wallet required.</p>
 
     <div class="workbench">
       <form class="panel" id="demo">
         <h2>Test transaction</h2>
-        <p class="muted">The example calls <code>transfer</code> on the testnet USDC contract. Pick a spending limit for this audit.</p>
+        <div class="transaction">
+          <p class="transaction-caption">USDC contract transfer</p>
+          <p class="amount">${DEMO_TRANSFER_USDC} <small>USDC</small></p>
+        </div>
         <fieldset>
           <legend>Spending limit</legend>
-          <label><input type="radio" name="scenario" value="standard" checked> 0.05 USDC</label>
-          <label><input type="radio" name="scenario" value="restricted"> 0.005 USDC</label>
+          <div class="options">
+            <label class="option">
+              <input type="radio" name="scenario" value="standard" checked>
+              <span>${DEMO_LIMITS.standard} USDC <small>Standard</small></span>
+            </label>
+            <label class="option">
+              <input type="radio" name="scenario" value="restricted">
+              <span>${DEMO_LIMITS.restricted} USDC <small>Restricted</small></span>
+            </label>
+          </div>
         </fieldset>
         <button type="submit">Run live simulation</button>
       </form>
 
-      <section class="panel result" aria-labelledby="result-heading">
+      <section class="panel" aria-labelledby="result-heading">
         <h2 id="result-heading">Audit result</h2>
-        <p id="status" role="status">Run the demo to get a verdict from the latest ledger.</p>
+        <p id="status" role="status">Run the simulation for the live ledger and verdict.</p>
+        <div class="comparison" id="preview">
+          <div class="comparison-head">
+            <h3>Spending preview</h3>
+            <span class="preview-verdict" id="preview-verdict">Within limit</span>
+          </div>
+          <div class="bar-label"><span>Transfer</span><strong>${DEMO_TRANSFER_USDC} USDC</strong></div>
+          <div class="bar bar--transfer" aria-hidden="true"><span style="width:${DEMO_TRANSFER_USDC / DEMO_LIMITS.standard * 100}%"></span></div>
+          <div class="bar-label"><span>Selected limit</span><output id="selected-limit">${DEMO_LIMITS.standard} USDC</output></div>
+          <div class="bar" aria-hidden="true"><span id="limit-bar" style="width:100%"></span></div>
+        </div>
         <div id="report" hidden>
           <p id="verdict"></p>
           <dl>
-            <div><dt>Latest ledger</dt><dd id="ledger"></dd></div>
-            <div><dt>Minimum resource fee</dt><dd id="fee"></dd></div>
+            <div><dt class="metric-label">Latest ledger</dt><dd id="ledger"></dd></div>
+            <div><dt class="metric-label">Min. resource fee</dt><dd id="fee"></dd></div>
           </dl>
-          <h2>Predicted balance changes</h2>
+          <h3>Predicted balance changes</h3>
           <ul id="changes"></ul>
           <p class="muted" id="balance-note" hidden>Some balance changes could not be predicted.</p>
-          <div id="review" hidden>
-            <h2>Findings</h2>
+          <div class="findings" id="review" hidden>
+            <h3>Findings</h3>
             <ul id="findings"></ul>
           </div>
           <details><summary>Inspect report JSON</summary><pre id="json"></pre></details>
@@ -120,59 +193,107 @@ export function renderSorobanDemoHtml() {
 
     <nav class="evidence" aria-label="Project evidence">
       <a href="https://github.com/wasit-labs/wasit/issues/107">Wasit report</a>
-      <a href="https://github.com/mathfha/tilik-xdr-guard/actions/workflows/wasit.yml">CI runs</a>
+      <a href="https://github.com/mathfha/tilik-xdr-guard/actions/runs/51073451621">Vercel payment test</a>
       <a href="https://github.com/mathfha/tilik-xdr-guard/blob/main/docs/ux-session.md">UX notes</a>
       <a href="https://youtu.be/FmPshlu34DY">Demo video</a>
     </nav>
   </main>
   <script>
+    const limits = ${JSON.stringify(DEMO_LIMITS)};
+    const transferAmount = ${DEMO_TRANSFER_USDC};
     const form = document.getElementById("demo");
+    const fieldset = form.querySelector("fieldset");
     const button = form.querySelector("button");
     const status = document.getElementById("status");
+    const preview = document.getElementById("preview");
     const report = document.getElementById("report");
 
-    function showList(id, values) {
-      const items = values.map((value) => {
+    function showPreview() {
+      const limit = limits[new FormData(form).get("scenario")];
+      const over = transferAmount > limit;
+      preview.toggleAttribute("data-over", over);
+      document.getElementById("preview-verdict").textContent = over ? "Above limit" : "Within limit";
+      document.getElementById("selected-limit").textContent = limit + " USDC";
+      document.getElementById("limit-bar").style.width = (limit / limits.standard * 100) + "%";
+    }
+
+    form.addEventListener("change", () => {
+      report.hidden = true;
+      preview.hidden = false;
+      status.removeAttribute("data-error");
+      status.textContent = "Run the simulation to check this spending limit.";
+      showPreview();
+    });
+    showPreview();
+
+    function showBalances(changes) {
+      const list = document.getElementById("changes");
+      if (!changes.length) {
+        const empty = document.createElement("li");
+        empty.textContent = "No balance changes reported.";
+        list.replaceChildren(empty);
+        return;
+      }
+      const rows = changes.map(({ address, delta, asset, source }) => {
         const item = document.createElement("li");
-        item.textContent = value;
+        item.className = "balance-row";
+        const amount = document.createElement("strong");
+        amount.textContent = delta + " " + asset;
+        const account = document.createElement("span");
+        account.textContent = address.slice(0, 8) + "…" + address.slice(-5) + (source === "fee" ? " · envelope fee" : "");
+        item.append(amount, account);
         return item;
       });
-      document.getElementById(id).replaceChildren(...items);
+      list.replaceChildren(...rows);
     }
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (button.disabled) return;
       const preset = new FormData(form).get("scenario");
-      const fieldset = form.querySelector("fieldset");
       fieldset.disabled = true;
       button.disabled = true;
+      button.textContent = "Running simulation…";
       report.hidden = true;
+      preview.hidden = false;
+      status.removeAttribute("data-error");
       status.textContent = "Calling Stellar testnet RPC…";
       try {
-        const response = await fetch("/soroban-demo/run/" + encodeURIComponent(preset), { method: "POST" });
+        const response = await fetch("/soroban-demo/run/" + encodeURIComponent(preset), {
+          method: "POST",
+          signal: AbortSignal.timeout(20000),
+        });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "The simulation request failed.");
         const verdict = document.getElementById("verdict");
-        verdict.textContent = result.recommendation;
+        const verdictLabels = { safe_to_sign: "Safe to sign", do_not_sign: "Do not sign", review_required: "Review required" };
+        verdict.textContent = verdictLabels[result.recommendation] ?? result.recommendation;
         verdict.dataset.result = result.recommendation;
         document.getElementById("ledger").textContent = result.simulation.latestLedger ?? "Unavailable";
         const fee = result.simulation.minResourceFeeXlm;
         document.getElementById("fee").textContent = fee == null ? "Unavailable" : fee + " XLM";
-        const balances = result.balanceChanges.map(({ address, delta, asset, source }) =>
-          delta + " " + asset + " · " + address.slice(0, 8) + "…" + address.slice(-5) + (source === "fee" ? " (envelope fee)" : ""));
-        showList("changes", balances.length ? balances : ["No balance changes reported."]);
+        showBalances(result.balanceChanges);
         document.getElementById("balance-note").hidden = !result.balanceChangesPartial;
-        const findings = [...result.findings, ...result.policyViolations];
-        showList("findings", findings.map(({ message }) => message));
-        document.getElementById("review").hidden = findings.length === 0;
+        const findings = [...result.findings, ...result.policyViolations].map(({ message }) => {
+          const item = document.createElement("li");
+          item.textContent = message;
+          return item;
+        });
+        document.getElementById("findings").replaceChildren(...findings);
+        document.getElementById("review").hidden = !findings.length;
         document.getElementById("json").textContent = JSON.stringify(result, null, 2);
+        preview.hidden = true;
         report.hidden = false;
-        status.textContent = result.simulation.status === "simulated" ? "Simulation completed on testnet." : "Testnet simulation reverted.";
+        status.textContent = result.simulation.status === "reverted" ? "Simulation reverted on Stellar testnet." : "Simulation completed on Stellar testnet.";
       } catch (error) {
-        status.textContent = error instanceof SyntaxError ? "The demo is temporarily unavailable. Try again." : error.message;
+        status.setAttribute("data-error", "");
+        status.textContent = error instanceof SyntaxError || error.name === "TimeoutError"
+          ? "The demo is temporarily unavailable. Try again."
+          : error.message;
       } finally {
         fieldset.disabled = false;
         button.disabled = false;
+        button.textContent = "Run live simulation";
       }
     });
   </script>

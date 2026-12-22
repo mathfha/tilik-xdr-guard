@@ -811,6 +811,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
         <a href="#overview">Overview</a>
         <a href="#protocol">Protocol</a>
         <a href="#checks">Checks</a>
+        <a href="/soroban-demo">Soroban demo</a>
         <a href="#api">API</a>
         <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a>
       </nav>
@@ -824,6 +825,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
             <a href="#overview">Overview</a>
             <a href="#protocol">Protocol</a>
             <a href="#checks">Checks</a>
+            <a href="/soroban-demo">Soroban demo</a>
             <a href="#probe">Probe ${safeRoute}</a>
             <a href="#api">API</a>
             <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI spec</a>
@@ -845,8 +847,8 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       <p class="hero-kicker">${stellarMark(22)}<span>Stellar x402 Pre-Sign Firewall</span></p>
       <h1 id="page-title">Inspect, simulate, and guard every Stellar transaction</h1>
       <div class="hero-actions">
-        <a class="btn btn-cobalt" href="#probe">Request 402 quote</a>
-        <a class="btn" href="/soroban-demo">Live Soroban demo</a>
+        <a class="btn btn-cobalt" href="/soroban-demo">Try live Soroban demo <span aria-hidden="true">→</span></a>
+        <a class="btn" href="#probe">Request 402 quote</a>
         <a class="btn" href="/openapi.json" target="_blank" rel="noopener">View OpenAPI</a>
       </div>
     </section>

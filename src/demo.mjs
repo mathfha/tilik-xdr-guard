@@ -7,6 +7,8 @@ const SENDER = "GDQUVW25RTNSHI7XMJQFFQIWZD7NKKUBARUQV375BDCK7VNMAGHWYJ5I";
 const RECIPIENT = "GAGIJMTJ2PNUSF3QT36YK5ZQQNBQGLFWX64TVANV5DL66OSBP5JYAZAZ";
 
 export const DEMO_LIMITS = { standard: 0.05, restricted: 0.005 };
+const DEMO_TRANSFER_BASE_UNITS = 100_000n;
+export const DEMO_TRANSFER_USDC = Number(DEMO_TRANSFER_BASE_UNITS) / 10_000_000;
 
 export async function runSorobanDemo({ maxAmountUsdc, fetchImpl, rpcUrl, horizonUrl }) {
   const horizon = (horizonUrl ?? HORIZON_URLS[NETWORK]).replace(/\/$/, "");
@@ -24,7 +26,7 @@ export async function runSorobanDemo({ maxAmountUsdc, fetchImpl, rpcUrl, horizon
       args: [
         new Address(SENDER).toScVal(),
         new Address(RECIPIENT).toScVal(),
-        nativeToScVal(100_000n, { type: "i128" }),
+        nativeToScVal(DEMO_TRANSFER_BASE_UNITS, { type: "i128" }),
       ],
     }))
     .setTimeout(120)
