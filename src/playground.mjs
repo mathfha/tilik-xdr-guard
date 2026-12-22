@@ -166,6 +166,10 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     }
     .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .wordmark {
+      display: inline-flex;
+      align-items: center;
+      min-width: 44px;
+      min-height: 44px;
       font-size: 1.35rem;
       font-weight: 700;
       letter-spacing: -0.03em;
@@ -238,6 +242,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     .icon-btn {
       width: 44px;
       height: 44px;
+      flex: none;
       padding: 0;
       border-radius: 50%;
       display: inline-flex;
@@ -248,8 +253,9 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       border: 1px solid var(--border);
     }
     .icon-btn:hover { background: var(--card-soft); border-color: var(--border-strong); }
+    .icon-btn:active { border-color: var(--ink); }
 
-    .mobile-nav { display: none; position: relative; }
+    .mobile-nav { display: none; position: relative; flex: none; }
     .mobile-nav summary {
       list-style: none;
       min-height: 44px;
@@ -261,6 +267,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       align-items: center;
       font-size: 0.88rem;
       font-weight: 600;
+      white-space: nowrap;
     }
     .mobile-nav summary::-webkit-details-marker { display: none; }
     .mobile-drawer {
@@ -268,6 +275,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       right: 0;
       top: calc(100% + 8px);
       min-width: 210px;
+      max-width: calc(100vw - 32px);
       background: var(--card);
       border: 1px solid var(--border-strong);
       border-radius: 12px;
@@ -286,17 +294,18 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       font-size: 0.92rem;
       font-weight: 500;
     }
-    .mobile-drawer a:hover { background: var(--card-soft); }
+    .mobile-drawer a:hover, .mobile-drawer a:active { background: var(--card-soft); }
 
-    /* Centered Hero */
+    /* Centered Hero (keep .container horizontal padding via padding-block!) */
     .hero {
       text-align: center;
-      padding: clamp(44px, 6vw, 72px) 0 clamp(32px, 4.5vw, 48px);
+      padding-block: clamp(32px, 6vw, 72px) clamp(28px, 4.5vw, 48px);
     }
     .hero-kicker {
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      flex-wrap: wrap;
       gap: 8px;
       font-size: 0.94rem;
       font-weight: 600;
@@ -306,10 +315,11 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     h1 {
       margin: 0 auto 22px;
       max-width: 22ch;
-      font-size: clamp(2.1rem, 4.4vw, 3.2rem);
+      font-size: clamp(1.75rem, 4.6vw, 3.2rem);
       font-weight: 700;
       line-height: 1.12;
       letter-spacing: -0.03em;
+      text-wrap: balance;
     }
     .hero-actions {
       display: flex;
@@ -529,6 +539,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       gap: clamp(28px, 4vw, 56px);
       align-items: start;
     }
+    .protocol-grid > *, .probe-grid > *, .api-grid > *, .steps-grid > *, .checks-grid > * { min-width: 0; }
     .sec-kicker { font-size: 0.84rem; font-weight: 600; color: var(--cobalt-text); margin: 0 0 8px; }
     .sec-h2 {
       margin: 0 0 10px;
@@ -638,15 +649,18 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     }
     .code-bar {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px 10px;
       padding: 8px 14px;
       border-bottom: 1px solid var(--border);
       font-family: var(--mono);
       font-size: 0.76rem;
       color: var(--ink-muted);
     }
+    .code-bar > span { min-width: 0; overflow-wrap: anywhere; }
+    .code-bar .btn { white-space: nowrap; flex: none; }
     .code-pre {
       margin: 0;
       padding: 14px;
@@ -680,11 +694,13 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       border-radius: 12px;
       padding: 12px 14px;
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 12px;
+      gap: 8px 12px;
       min-width: 0;
     }
+    .route-item > div { min-width: 0; flex: 1 1 140px; }
     .route-path { font-family: var(--mono); font-size: 0.84rem; font-weight: 600; word-break: break-all; }
     .route-desc { font-size: 0.82rem; color: var(--ink-muted); margin-top: 2px; }
     .badge {
@@ -702,7 +718,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
 
     /* Footer */
     footer {
-      padding: 28px 0 44px;
+      padding: 28px 0 calc(40px + env(safe-area-inset-bottom, 0px));
       background: var(--bg);
     }
     .footer-inner {
@@ -714,17 +730,18 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       font-size: 0.85rem;
       color: var(--ink-muted);
     }
-    .footer-meta { display: grid; gap: 4px; max-width: 60ch; }
+    .footer-meta { display: grid; gap: 4px; max-width: 60ch; min-width: 0; }
     .footer-brand {
-      display: inline-flex;
-      align-items: center;
+      display: flex;
+      align-items: flex-start;
       gap: 8px;
-      flex-wrap: wrap;
     }
+    .footer-brand svg { margin-top: 2px; }
     .footer-links { display: flex; flex-wrap: wrap; gap: 8px; }
     .footer-links a {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       min-height: 44px;
       padding: 0 12px;
       border-radius: 8px;
@@ -733,18 +750,50 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       color: var(--ink);
       font-weight: 500;
     }
-    .footer-links a:hover { background: var(--card-soft); border-color: var(--border-strong); }
+    .footer-links a:hover, .footer-links a:active { background: var(--card-soft); border-color: var(--border-strong); }
 
+    /* Tablet state (641px - 960px): collapse desktop nav cleanly and stack heavy 2-col splits while keeping 2-col card grids */
     @media (max-width: 960px) {
-      .featured-split, .protocol-grid, .probe-grid, .api-grid { grid-template-columns: minmax(0, 1fr); }
-      .verdict-canvas { min-height: 320px; }
-    }
-
-    @media (max-width: 720px) {
       .nav-links, .desktop-cta { display: none; }
       .mobile-nav { display: block; }
-      .checks-grid, .steps-grid { grid-template-columns: minmax(0, 1fr); }
-      .hero-actions .btn { flex: 1 1 150px; }
+      .featured-split, .protocol-grid, .probe-grid, .api-grid { grid-template-columns: minmax(0, 1fr); }
+      .verdict-canvas { min-height: 0; }
+    }
+
+    /* Phone state (<= 640px): distinct mobile scale, compact padding, single-column grids, full-width primary actions, 16px inputs */
+    @media (max-width: 640px) {
+      .topbar-inner { padding-block: 10px; gap: 10px; }
+      .brand { gap: 10px; }
+      .wordmark { font-size: 1.24rem; }
+      .stellar-lockup { padding-left: 10px; gap: 6px; font-size: 0.88rem; }
+      .stellar-lockup svg { width: 22px; height: 22px; }
+      .hero { padding-block: 24px 24px; }
+      .hero-kicker { font-size: 0.86rem; margin-bottom: 10px; }
+      h1 { font-size: clamp(1.65rem, 7vw, 2.15rem); margin-bottom: 18px; }
+      .hero-actions { flex-direction: column; align-items: stretch; gap: 10px; }
+      .hero-actions .btn { width: 100%; }
+      .featured-split { gap: 20px; padding-bottom: 36px; }
+      .verdict-canvas { padding: 20px; border-radius: 16px; gap: 16px; }
+      .flow-diagram { padding: 12px; font-size: 0.75rem; }
+      .canvas-foot { gap: 6px 14px; font-size: 0.74rem; }
+      .metric-card { padding: 16px; gap: 14px; border-radius: 14px; }
+      .metric-big { font-size: 1.65rem; }
+      .metric-counters { gap: 8px; padding-top: 12px; }
+      .protocol-band, .gray-band, .probe-band { padding: 36px 0; }
+      .protocol-grid { gap: 24px; }
+      .protocol-grid > div:first-child .btn, .band-head .btn { width: 100%; }
+      .checks-grid, .steps-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+      .check-card { padding: 14px 16px; gap: 12px; }
+      .probe-card, .api-card { padding: 16px; border-radius: 14px; }
+      .api-card { margin-top: 20px; }
+      .xdr-textarea { font-size: 1rem; min-height: 104px; }
+      .btn-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+      .btn-row .btn { width: 100%; }
+      .code-bar { padding: 8px 10px; font-size: 0.72rem; }
+      .code-pre { font-size: 0.78rem; padding: 12px; }
+      .footer-inner { align-items: flex-start; }
+      .footer-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 8px; }
+      .footer-links a { width: 100%; }
     }
   </style>
 </head>
@@ -1037,6 +1086,13 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
               </li>
               <li class="route-item">
                 <div>
+                  <div class="route-path">GET /llms.txt</div>
+                  <div class="route-desc">Plain-text summary for LLM and coding agents</div>
+                </div>
+                <span class="badge safe">FREE</span>
+              </li>
+              <li class="route-item">
+                <div>
                   <div class="route-path">GET /health</div>
                   <div class="route-desc">Service readiness probe</div>
                 </div>
@@ -1058,8 +1114,10 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       <div class="footer-links">
         <a href="/agent.json" target="_blank" rel="noopener">Agent card</a>
         <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI 3.1</a>
+        <a href="/llms.txt" target="_blank" rel="noopener">llms.txt</a>
         <a href="/health" target="_blank" rel="noopener">Health</a>
         <a href="https://github.com/mathfha/tilik-xdr-guard" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://youtu.be/FmPshlu34DY" target="_blank" rel="noopener">Demo video</a>
       </div>
     </div>
   </footer>
