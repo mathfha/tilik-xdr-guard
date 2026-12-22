@@ -14,6 +14,13 @@ function shortAddrServer(addr) {
   return `${s.slice(0, 8)}...${s.slice(-6)}`;
 }
 
+const STELLAR_LOGO_PATH =
+  "M12.003 1.716c-1.37 0-2.7.27-3.948.78A10.18 10.18 0 0 0 2.66 7.901a10.136 10.136 0 0 0-.797 3.954c0 .258.01.516.027.775a1.942 1.942 0 0 1-1.055 1.88L0 14.934v1.902l2.463-1.26.072-.032v.005l.77-.39.758-.385.066-.039 14.807-7.56 1.666-.847 3.392-1.732V2.694L17.792 5.86 3.744 13.025l-.104.055-.017-.115a8.286 8.286 0 0 1-.071-1.105c0-2.255.88-4.377 2.474-5.977a8.462 8.462 0 0 1 2.71-1.82 8.513 8.513 0 0 1 3.2-.654h.067a8.41 8.41 0 0 1 4.09 1.055l1.628-.83.126-.066a10.11 10.11 0 0 0-5.845-1.853zM24 7.143 5.047 16.808l-1.666.847L0 19.382v1.902l3.282-1.671 2.91-1.485 14.058-7.153.105-.055.016.115c.05.369.072.743.072 1.11 0 2.255-.88 4.383-2.475 5.978a8.461 8.461 0 0 1-2.71 1.82 8.305 8.305 0 0 1-3.2.654h-.06c-1.441 0-2.86-.369-4.102-1.061l-.066.033-1.683.857c.594.418 1.232.776 1.903 1.062a10.11 10.11 0 0 0 3.947.797 10.09 10.09 0 0 0 7.17-2.975 10.136 10.136 0 0 0 2.969-7.18c0-.259-.005-.523-.027-.781a1.942 1.942 0 0 1 1.055-1.88L24 9.044z";
+
+function stellarMark(size = 16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="display:block;flex:none"><path d="${STELLAR_LOGO_PATH}"/></svg>`;
+}
+
 export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetimeSeconds = 60 }) {
   const safePayTo = escapeHtml(payTo);
   const safeShortPayTo = escapeHtml(shortAddrServer(payTo));
@@ -45,6 +52,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>Tilik: Pre-Sign Stellar Transaction Firewall</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%232E4CE6'%3E%3Cpath d='${encodeURIComponent(STELLAR_LOGO_PATH)}'/%3E%3C/svg%3E" />
   <script>
     try {
       var t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("tilik-theme");
@@ -166,6 +174,17 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       white-space: nowrap;
     }
     .wordmark-dot { color: var(--cobalt-text); }
+    .stellar-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 12px;
+      border-left: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
 
     .nav-links { display: flex; align-items: center; gap: 6px; }
     .nav-links a {
@@ -276,6 +295,10 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       padding: clamp(44px, 6vw, 72px) 0 clamp(32px, 4.5vw, 48px);
     }
     .hero-kicker {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
       font-size: 0.88rem;
       font-weight: 600;
       color: var(--cobalt-text);
@@ -342,9 +365,12 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       color: #FFFFFF;
     }
     .canvas-ledger {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
       font-family: var(--mono);
       font-size: 0.78rem;
-      color: rgba(255, 255, 255, 0.82);
+      color: rgba(255, 255, 255, 0.86);
     }
 
     .canvas-center { display: grid; gap: 14px; min-width: 0; }
@@ -681,6 +707,12 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       color: var(--ink-muted);
     }
     .footer-meta { display: grid; gap: 4px; max-width: 60ch; }
+    .footer-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .footer-links { display: flex; flex-wrap: wrap; gap: 8px; }
     .footer-links a {
       display: inline-flex;
@@ -715,6 +747,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     <div class="topbar-inner">
       <div class="brand">
         <a class="wordmark" href="#overview">Tilik<span class="wordmark-dot">.</span></a>
+        <span class="stellar-lockup" aria-label="Built on Stellar">${stellarMark(16)}<span>Stellar</span></span>
       </div>
 
       <nav class="nav-links" aria-label="Primary">
@@ -752,7 +785,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
 
   <main id="overview">
     <section class="container hero" aria-labelledby="page-title">
-      <p class="hero-kicker">Stellar x402 Pre-Sign Firewall</p>
+      <p class="hero-kicker">${stellarMark(15)}<span>Stellar x402 Pre-Sign Firewall</span></p>
       <h1 id="page-title">Inspect, simulate, and guard every Stellar transaction</h1>
       <div class="hero-actions">
         <a class="btn btn-cobalt" href="#probe">Request 402 quote</a>
@@ -764,7 +797,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       <div class="verdict-canvas" id="heroCanvas">
         <div class="canvas-top">
           <span class="canvas-seal" id="heroSeal">X402 ENDPOINT READY</span>
-          <span class="canvas-ledger" id="heroStatus">POST ${safeRoute}</span>
+          <span class="canvas-ledger" id="heroStatus">${stellarMark(16)}<span>POST ${safeRoute}</span></span>
         </div>
         <div class="canvas-center">
           <div class="canvas-hero-num" id="heroAmount">${safePrice} USDC</div>
@@ -991,7 +1024,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
   <footer>
     <div class="container footer-inner">
       <div class="footer-meta">
-        <div><strong>Tilik.</strong> Pre-sign Stellar and Soroban transaction firewall over x402.</div>
+        <div class="footer-brand">${stellarMark(16)}<span><strong>Tilik.</strong> Pre-sign Stellar and Soroban transaction firewall over x402.</span></div>
         <div class="mono" style="font-size:0.76rem;word-break:break-all">payTo ${safePayTo} | ${safePrice} USDC</div>
       </div>
       <div class="footer-links">
