@@ -1,18 +1,14 @@
-# Tilik Design Direction
+# Tilik Design Direction (Gallery Light + Cobalt Reference)
 
-- **Identity:** Independent pre-sign security auditor for Stellar AI agents. Reads like an archival financial audit dossier, not a generic dark-violet crypto dashboard.
-- **Wordmark:** Text-only `Tilik` in Newsreader serif (no assumed icon or generated logo).
+- **Reference:** User-supplied clean gallery light UI (`Unic.` reference image).
+- **Identity:** Airy white primary canvas (`#FFFFFF`) alternating with soft cool-gray bands (`#F7F8FA`), crisp near-black ink (`#111827`), solid Cobalt Blue primary actions (`#2E4CE6` Light / `#3B5BFF` Dark), generous negative space, rounded `16px`–`20px` showcase surfaces with whisper-soft diffuse elevation (`0 10px 30px rgba(15, 23, 42, 0.06)`), pastel icon tiles for the 2x2 protocol breakdown, horizontal preset cards in the gray band, and a working crescent-moon Dark Mode toggle.
+- **Wordmark:** Text-only `Tilik.` in DM Sans bold with cobalt accent period.
 - **Dial:** ENERGY 2 / RHYTHM 3 / MOTION 1
-  - **ENERGY 2:** Editorial confidence via crisp display serif, ink rules, and a double-bordered verdict stamp.
-  - **RHYTHM 3:** Varied section compositions (asymmetric editorial opening with narrow spec ledger -> 2-column audit workbench -> full-width HTTP 402 probe band -> 4-row protocol sequence paired with definition list -> compact colophon footer).
-  - **MOTION 1:** Hover, active, and focus state feedback only; zero entrance animations, zero pulses, zero loops, disabled under `prefers-reduced-motion: reduce`.
-- **Identity Motif:** Double-rule ledger dividers (`2px` outer + `1px` inner) and a rectangular ink-stamped verdict seal (`SAFE TO SIGN`, `REVIEW REQUIRED`, `DO NOT SIGN`).
-- **Palette (2 neutrals + 1 deliberate accent + semantic verdict inks, all WCAG AA verified):**
-  - Light default: paper `#F6F4EF`, sheet `#FFFFFF`, recessed `#ECE8DF`, ink `#14171C`, muted `#4B525C`, interactive border `#767067`, single accent vermilion `#A63418` (`#FFFFFF` text).
-  - Dark mode (`[data-theme="dark"]`): obsidian `#111315`, sheet `#181B1F`, recessed `#22262C`, ink `#F2F0EA`, muted `#B4B9C2`, interactive border `#7E8796`, single accent `#F07855` (`#111315` text).
-  - Semantic verdict tones (always paired with explicit text labels): Light safe `#0F6546`/`#E4F3EC`, review `#8A4B00`/`#FEF2DC`, block `#A61B1B`/`#FDE8E8`; Dark safe `#6EE7B7`/`#10261E`, review `#FCD34D`/`#291F0C`, block `#FCA5A5`/`#2D1416`.
-- **Typography:**
-  - `Newsreader` (serif) for display headings and wordmark: gives the authority of a printed financial inspection sheet.
-  - `IBM Plex Sans` (sans) for prose, buttons, and controls: clean utilitarian readability without AI default sans choices.
-  - `IBM Plex Mono` (mono, `tabular-nums`) strictly for addresses, ledger heights, USDC deltas, and JSON payloads.
-- **Radius & Elevation:** Sharp `2px` panels/tables/inputs and `4px` buttons (no `999px` pill soup); flat elevation separated by hairline rules with zero glassmorphism, zero glow, and zero drop-shadow stacks.
+  - **ENERGY 2:** Crisp white gallery clarity anchored by a bold live-verdict visual canvas and cobalt CTAs.
+  - **RHYTHM 3:** Centered editorial hero -> 2-column featured showcase split (live verdict visual + bid-style metric/action panel with prev/next cycling) -> asymmetric 3-column protocol intro + 2x2 pastel-tile grid -> soft-gray band with horizontal scenario cards -> white full inspection dossier + 402 probe -> minimal gallery footer.
+  - **MOTION 1:** Subtle hover/active/focus transitions only; zero loops, disabled under `prefers-reduced-motion: reduce`.
+- **Palette (all 22 pairs WCAG AA verified via contrast-check.py):**
+  - Light default: canvas `#FFFFFF`, gray band `#F7F8FA`, ink `#111827`, muted `#525B6B`, border `#E5E7EB`, strong border `#8B93A1`, accent cobalt `#2E4CE6` (`#FFFFFF` text).
+  - Dark mode (`[data-theme="dark"]`): canvas `#0E1117`, surface `#161B24`, recessed `#1D2430`, ink `#F3F4F6`, muted `#A3ACB9`, accent `#3B5BFF` (`#FFFFFF` text), cobalt link `#7C9AFF`.
+  - Semantic verdict tones (paired with explicit text labels): Mint safe (`#0E6B47`/`#E7F8F0`), Amber review (`#8A4B00`/`#FFF5E5`), Rose block (`#B91C2E`/`#FEECEE`).
+- **Typography:** `DM Sans` geometric sans for headings, labels, and body; `IBM Plex Mono` (`tabular-nums`) strictly for addresses, ledgers, amounts, and JSON.

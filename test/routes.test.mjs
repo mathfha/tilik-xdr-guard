@@ -467,7 +467,7 @@ test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.
     const htmlRes = await fetch(`${base}/`, { headers: { accept: "text/html" } });
     assert.equal(htmlRes.status, 200);
     const html = await htmlRes.text();
-    assert.match(html, /Inspect every Stellar transaction before your agent signs\./);
+    assert.match(html, /Inspect, simulate, and guard every Stellar transaction/);
     assert.match(html, /id="themeToggle"/);
     assert.match(html, /for="customXdr"/);
     assert.ok(!html.includes("\u2014"), "HTML must contain zero em dashes (antislop R-02)");
