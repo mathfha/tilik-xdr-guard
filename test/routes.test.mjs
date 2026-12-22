@@ -464,7 +464,7 @@ test("free playground (HTML), JSON discovery (/, /agent.json, /health, /openapi.
   await withSeller("stellar:testnet", async ({ base, payTo, facilitator }) => {
     const htmlRes = await fetch(`${base}/`, { headers: { accept: "text/html" } });
     assert.equal(htmlRes.status, 200);
-    assert.match(await htmlRes.text(), /Blowfish for <em>Stellar AI Agents<\/em>/);
+    assert.match(await htmlRes.text(), /Inspect every transaction <span class="accent">before<\/span> your agent signs\./);
 
     const jsonRoot = await fetch(`${base}/`, { headers: { accept: "application/json" } });
     assert.equal(jsonRoot.status, 200);
