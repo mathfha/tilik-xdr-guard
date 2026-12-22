@@ -473,6 +473,7 @@ test("free workbench (HTML) and JSON discovery (/, /agent.json, /health, /openap
     assert.match(html, /Inspect, simulate, and guard every Stellar transaction/);
     assert.match(html, /id="themeToggle"/);
     assert.match(html, /for="customXdr"/);
+    assert.match(html, /res\.status !== 402 \|\| !decoded/);
     assert.ok(!html.includes("/demo/audit-xdr"), "HTML must not reference removed demo endpoint");
     assert.ok(!html.includes("\u2014"), "HTML must contain zero em dashes (antislop R-02)");
 
@@ -538,5 +539,23 @@ test("paid rate limiter runs BEFORE x402 verification and isolates clients behin
       assert.equal(facilitator.calls.settle, 0);
     },
     { paidRateLimit: { limit: 2, windowMs: 60_000 }, trustProxy: 1, verifyValid: false },
+  );
+
+  // Without trust proxy (default outside reverse proxies), spoofed X-Forwarded-For cannot bypass rate limit.
+  await withSeller(
+    "stellar:testnet",
+    async ({ url, facilitator }) => {
+      const sendSpoofed = (ip) =>
+        fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": ip },
+          body: "{}",
+        });
+      assert.equal((await sendSpoofed("198.51.100.1")).status, 402);
+      assert.equal((await sendSpoofed("198.51.100.2")).status, 402);
+      assert.equal((await sendSpoofed("198.51.100.3")).status, 429);
+      assert.equal(facilitator.calls.verify, 0);
+    },
+    { paidRateLimit: { limit: 2, windowMs: 60_000 }, trustProxy: false },
   );
 });

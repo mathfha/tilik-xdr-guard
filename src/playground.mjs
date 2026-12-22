@@ -1172,16 +1172,34 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
           body: JSON.stringify(xdrVal ? { xdr: xdrVal } : { note: "unpaid probe" }),
         });
         const hdr = res.headers.get("payment-required");
-        const decoded = hdr ? JSON.parse(atob(hdr)) : null;
-        const firstAccept = decoded?.accepts?.[0] ?? {};
+        let decoded = null;
+        if (hdr) {
+          try { decoded = JSON.parse(atob(hdr)); } catch { decoded = null; }
+        }
+        if (res.status !== 402 || !decoded) {
+          const bodyText = await res.text().catch(() => "");
+          heroCanvas.className = "verdict-canvas error";
+          heroSeal.textContent = "UNEXPECTED HTTP " + res.status;
+          heroChallenge.textContent = "HTTP " + res.status + " (no valid x402 challenge)";
+          heroAvatar.className = "status-avatar danger";
+          heroAvatar.textContent = String(res.status);
+          probeState.textContent = "HTTP " + res.status + " Error";
+          probeOut.textContent =
+            "Expected HTTP 402 with a valid payment-required header, received HTTP " + res.status +
+            (bodyText ? "\\n" + bodyText : "");
+          copyProbeBtn.disabled = false;
+          clearProbeBtn.disabled = false;
+          return;
+        }
+        const firstAccept = decoded.accepts?.[0] ?? {};
         heroCanvas.className = "verdict-canvas verified";
-        heroSeal.textContent = "HTTP " + res.status + " VERIFIED";
-        heroChallenge.textContent = "HTTP " + res.status + " (x402 v" + (decoded?.x402Version ?? "2") + ")";
+        heroSeal.textContent = "HTTP 402 VERIFIED";
+        heroChallenge.textContent = "HTTP 402 (x402 v" + (decoded.x402Version ?? "2") + ")";
         heroAvatar.className = "status-avatar safe";
         heroAvatar.textContent = "402";
-        probeState.textContent = "HTTP " + res.status + " Payment Required";
+        probeState.textContent = "HTTP 402 Payment Required";
         probeOut.textContent =
-          "HTTP " + res.status + " Payment Required (x402 v" + (decoded?.x402Version ?? "2") + ")\\n" +
+          "HTTP 402 Payment Required (x402 v" + (decoded.x402Version ?? "2") + ")\\n" +
           JSON.stringify(firstAccept, null, 2);
         copyProbeBtn.disabled = false;
         clearProbeBtn.disabled = false;

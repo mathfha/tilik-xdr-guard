@@ -105,12 +105,14 @@ export function readListen(env, network = "stellar:testnet") {
 }
 
 /**
- * TRUST_PROXY: Express `trust proxy` hop count. Defaults to 1 so deployments behind a reverse proxy
- * (Netlify, Cloudflare, nginx) isolate rate-limit buckets by real client IP; set 0 or false to disable.
+ * TRUST_PROXY: Express `trust proxy` hop count. Defaults to false outside a reverse proxy so
+ * clients cannot spoof X-Forwarded-For to bypass rate limits; defaults to 1 when NETLIFY is set
+ * or when TRUST_PROXY is explicitly configured.
  */
 export function readTrustProxy(env) {
   const raw = String(env.TRUST_PROXY ?? "").trim().toLowerCase();
-  if (raw === "" || raw === "true") return 1;
+  if (raw === "") return String(env.NETLIFY ?? "").trim() ? 1 : false;
+  if (raw === "true") return 1;
   if (raw === "0" || raw === "false" || raw === "off") return false;
   const hops = Number(raw);
   if (!Number.isInteger(hops) || hops < 1 || hops > 10) {

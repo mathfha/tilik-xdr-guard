@@ -339,6 +339,25 @@ function extractHostFunctionInfo(op, targetNetwork) {
         } catch {
           // Leave tokenTransfer undefined if args do not decode as standard SEP-41 transfer.
         }
+      } else if (info.functionName === "approve" && args.length >= 3) {
+        try {
+          const [from, spender, amountRaw, liveUntilRaw] = args.map((arg) => scValToNative(arg));
+          if (typeof from === "string" && typeof spender === "string" && (typeof amountRaw === "bigint" || typeof amountRaw === "number")) {
+            const amountBigInt = typeof amountRaw === "bigint" ? amountRaw : BigInt(amountRaw);
+            const liveUntilLedger = typeof liveUntilRaw === "bigint" || typeof liveUntilRaw === "number" ? Number(liveUntilRaw) : null;
+            info.tokenApproval = {
+              contractId: info.contractId ?? null,
+              isOfficialUsdcSac: info.contractId === USDC_SAC[targetNetwork],
+              from: normalizeStellarAddress(from),
+              spender: normalizeStellarAddress(spender),
+              amountBaseUnits: amountBigInt.toString(),
+              amountUsdc: baseUnitsToDecimal(amountBigInt),
+              liveUntilLedger: Number.isFinite(liveUntilLedger) ? liveUntilLedger : null,
+            };
+          }
+        } catch {
+          // Leave tokenApproval undefined if args do not decode as standard SEP-41 approve.
+        }
       }
     }
     return info;
@@ -409,12 +428,18 @@ function summarizeOperation(op, index, txSource, targetNetwork) {
     case "manageSellOffer":
     case "createPassiveSellOffer": {
       const selling = formatAsset(op.selling); const buying = formatAsset(op.buying);
-      return { ...base, summary: `Offer to sell ${op.amount} ${selling} for ${buying} at ${op.price}`,
+      const summary = isCancelDexOffer(op)
+        ? `Cancel DEX sell offer #${op.offerId}`
+        : `Offer to sell ${op.amount} ${selling} for ${buying} at ${op.price}`;
+      return { ...base, summary,
         details: { selling, buying, amount: op.amount, price: String(op.price), offerId: op.offerId ?? null } };
     }
     case "manageBuyOffer": {
       const selling = formatAsset(op.selling); const buying = formatAsset(op.buying);
-      return { ...base, summary: `Offer to buy ${op.buyAmount} ${buying} with ${selling} at ${op.price}`,
+      const summary = isCancelDexOffer(op)
+        ? `Cancel DEX buy offer #${op.offerId}`
+        : `Offer to buy ${op.buyAmount} ${buying} with ${selling} at ${op.price}`;
+      return { ...base, summary,
         details: { selling, buying, buyAmount: op.buyAmount, price: String(op.price), offerId: op.offerId ?? null } };
     }
     case "liquidityPoolDeposit":
@@ -473,30 +498,64 @@ function evaluateTimeBounds(timeBounds, nowSeconds) {
   return { minTime, maxTime, isUnbounded, isExpired };
 }
 
+const DECIMAL_PATTERN = /^([+-])?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+
+function parseDecimalRatio(raw) {
+  if (raw && typeof raw === "object" && "n" in raw && "d" in raw) {
+    const n = BigInt(raw.n);
+    const d = BigInt(raw.d);
+    if (d <= 0n) throw new RangeError("Price denominator must be positive");
+    return { n, d };
+  }
+  const str = String(raw ?? "0").trim();
+  const match = DECIMAL_PATTERN.exec(str);
+  if (!match || (!match[2] && !match[3])) {
+    throw new SyntaxError(`Invalid decimal value: ${raw}`);
+  }
+  const [, sign, wholePart = "", fracPart = "", expRaw] = match;
+  const exp = expRaw ? Number(expRaw) : 0;
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 100) {
+    throw new RangeError(`Decimal exponent out of bounds: ${raw}`);
+  }
+  const digits = wholePart + fracPart;
+  const scale = exp - fracPart.length;
+  let n = BigInt(digits);
+  let d = 1n;
+  if (scale >= 0) n *= 10n ** BigInt(scale);
+  else d = 10n ** BigInt(-scale);
+  if (sign === "-") n = -n;
+  return { n, d };
+}
+
 export function decimalStringToBaseUnits(amountStr) {
   const str = String(amountStr ?? "0").trim();
-  const negative = str.startsWith("-");
-  const unsigned = negative || str.startsWith("+") ? str.slice(1) : str;
-  const [wholePart = "0", fracPart = ""] = unsigned.split(".");
-  const padded = (fracPart + "0000000").slice(0, 7);
-  const units = BigInt(wholePart || "0") * 10_000_000n + BigInt(padded || "0");
-  return negative ? -units : units;
+  if (str === "") return 0n;
+  const { n, d } = parseDecimalRatio(str);
+  return (n * 10_000_000n) / d;
 }
 
 function numberToBaseUnits(value) {
-  // Policy caps arrive as JSON numbers; convert via their shortest decimal form, handling exponent notation.
-  const str = String(value);
-  if (!/[eE]/.test(str)) return decimalStringToBaseUnits(str);
-  const [mantissa, expRaw] = str.split(/[eE]/);
-  const exp = Number(expRaw);
-  const negative = mantissa.startsWith("-");
-  const digits = mantissa.replace("-", "").replace(".", "");
-  const fracLen = (mantissa.split(".")[1] ?? "").length;
-  const shift = exp - fracLen + 7;
-  let units;
-  if (shift >= 0) units = BigInt(digits) * 10n ** BigInt(shift);
-  else units = BigInt(digits) / 10n ** BigInt(-shift);
-  return negative ? -units : units;
+  // Policy caps arrive as JSON numbers; parseDecimalRatio handles decimal and exponent forms.
+  return decimalStringToBaseUnits(String(value));
+}
+
+function isCancelDexOffer(op) {
+  if (op.type !== "manageSellOffer" && op.type !== "manageBuyOffer") return false;
+  try {
+    if (BigInt(op.offerId ?? "0") <= 0n) return false;
+    const rawAmount = op.type === "manageBuyOffer" ? op.buyAmount : op.amount;
+    return decimalStringToBaseUnits(rawAmount) === 0n;
+  } catch {
+    return false;
+  }
+}
+
+function manageBuyOfferSellUnits(op) {
+  const buyUnits = decimalStringToBaseUnits(op.buyAmount);
+  if (buyUnits <= 0n) return 0n;
+  const { n, d } = parseDecimalRatio(op.price);
+  if (n <= 0n) return 0n;
+  return (buyUnits * n + d - 1n) / d;
 }
 
 function isOfficialUsdcAsset(asset, targetNetwork) {
@@ -545,11 +604,9 @@ function operationUsdcOutflow(op, details, targetNetwork) {
     case "createPassiveSellOffer":
       return official(op.selling) ? decimalStringToBaseUnits(op.amount) : 0n;
     case "manageBuyOffer": {
-      if (!official(op.selling)) return 0n;
-      // Selling amount is bounded by buyAmount * price; round up to whole stroops.
-      const buyUnits = decimalStringToBaseUnits(op.buyAmount);
-      const priceUnits = decimalStringToBaseUnits(String(op.price));
-      return (buyUnits * priceUnits + 9_999_999n) / 10_000_000n;
+      if (!official(op.selling) || isCancelDexOffer(op)) return 0n;
+      // Selling amount is bounded by ceil(buyAmount * price) using exact rational arithmetic.
+      return manageBuyOfferSellUnits(op);
     }
     case "liquidityPoolDeposit":
     case "liquidityPoolWithdraw":
@@ -642,15 +699,15 @@ function computeBalanceChanges({ innerTx, operations, simulation, targetNetwork,
       }
       case "manageSellOffer":
       case "createPassiveSellOffer": {
+        if (isCancelDexOffer(op)) break;
         const units = decimalStringToBaseUnits(op.amount);
         addDelta(src, assetLabel(op.selling, targetNetwork), null, -units, "offer_locked");
         unreflected.push(`offer_fill_outcome_op_${index}`);
         break;
       }
       case "manageBuyOffer": {
-        const buyUnits = decimalStringToBaseUnits(op.buyAmount);
-        const priceUnits = decimalStringToBaseUnits(String(op.price));
-        const sellUnits = (buyUnits * priceUnits + 9_999_999n) / 10_000_000n;
+        if (isCancelDexOffer(op)) break;
+        const sellUnits = manageBuyOfferSellUnits(op);
         addDelta(src, assetLabel(op.selling, targetNetwork), null, -sellUnits, "offer_locked_worst_case");
         unreflected.push(`offer_fill_outcome_op_${index}`);
         break;
@@ -800,13 +857,24 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
         add("CLAIMABLE_BALANCE_CLAIMED", "low", 10, `Operation ${index} claims a claimable balance whose amount is not in the envelope.`, index);
         break;
       case "manageSellOffer":
+        if (isCancelDexOffer(op)) {
+          add("DEX_OFFER_CANCELLED", "low", 10, `Operation ${index} cancels existing DEX sell offer #${op.offerId}.`, index);
+        } else {
+          invalidAmount(index, op.type, op.amount);
+          add("DEX_OFFER", "high", 35, `Operation ${index} places a DEX sell offer (${details.amount} ${details.selling} at ${details.price}); fills happen at market prices.`, index);
+        }
+        break;
       case "createPassiveSellOffer":
         invalidAmount(index, op.type, op.amount);
         add("DEX_OFFER", "high", 35, `Operation ${index} places a DEX sell offer (${details.amount} ${details.selling} at ${details.price}); fills happen at market prices.`, index);
         break;
       case "manageBuyOffer":
-        invalidAmount(index, op.type, op.buyAmount);
-        add("DEX_OFFER", "high", 35, `Operation ${index} places a DEX buy offer (${details.buyAmount} ${details.buying} at ${details.price}); fills happen at market prices.`, index);
+        if (isCancelDexOffer(op)) {
+          add("DEX_OFFER_CANCELLED", "low", 10, `Operation ${index} cancels existing DEX buy offer #${op.offerId}.`, index);
+        } else {
+          invalidAmount(index, op.type, op.buyAmount);
+          add("DEX_OFFER", "high", 35, `Operation ${index} places a DEX buy offer (${details.buyAmount} ${details.buying} at ${details.price}); fills happen at market prices.`, index);
+        }
         break;
       case "liquidityPoolDeposit":
       case "liquidityPoolWithdraw":
@@ -935,16 +1003,24 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
       add("UNVERIFIED_CONTRACT_EVENTS", "medium", 25,
         `${simulation.unverifiedEvents.length} transfer-like event(s) came from contracts that are not a known SAC or policy-allowed token; they are excluded from balance changes and policy amounts.`);
     }
-    const topLevelTransfers = new Set(
-      operations.map((op) => op.details?.tokenTransfer).filter(Boolean)
-        .map((tt) => `${tt.contractId}|${tt.from}|${tt.to}|${tt.amountBaseUnits}`),
-    );
+    const topLevelTransferCounts = new Map();
+    for (const op of operations) {
+      const tt = op.details?.tokenTransfer;
+      if (!tt) continue;
+      const key = `${tt.contractId}|${tt.from}|${tt.to}|${tt.amountBaseUnits}`;
+      topLevelTransferCounts.set(key, (topLevelTransferCounts.get(key) ?? 0) + 1);
+    }
     for (const tr of simulation.transfers ?? []) {
-      const key = `${tr.contractId}|${tr.from}|${tr.to}|${tr.amountBaseUnits}`;
       const fromProtected = tr.from && protectedSet.has(normalizeStellarAddress(tr.from));
-      if (fromProtected && !topLevelTransfers.has(key)) {
+      if (!fromProtected) continue;
+      const key = `${tr.contractId}|${normalizeStellarAddress(tr.from)}|${normalizeStellarAddress(tr.to)}|${tr.amountBaseUnits}`;
+      const remaining = tr.kind === "transfer" ? (topLevelTransferCounts.get(key) ?? 0) : 0;
+      if (remaining > 0) {
+        topLevelTransferCounts.set(key, remaining - 1);
+      } else {
+        const targetLabel = tr.to ?? (tr.kind === "clawback" ? "clawback" : "burn");
         add("HIDDEN_ASSET_DRAIN", "critical", 70,
-          `Hidden inner contract ${tr.kind} drains ${tr.amountFormatted} ${tr.asset} from ${tr.from} to ${tr.to ?? "burn"}; not visible in top-level XDR arguments!`);
+          `Hidden inner contract ${tr.kind} drains ${tr.amountFormatted} ${tr.asset} from ${tr.from} to ${targetLabel}; not visible in top-level XDR arguments!`);
       }
     }
     for (const appr of simulation.approvals ?? []) {
@@ -962,20 +1038,35 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
   if (Array.isArray(counterparties) && counterparties.length > 0) {
     const byAddr = new Map(counterparties.map((c) => [c.address, c]));
     const usdcAmountByDest = new Map();
-    const fundingNotCreateTo = new Set();
+    const checkedTargets = new Set();
     const createdInTx = new Set();
     const mustExistTo = new Set();
+    const usdcTrustlineAddedFor = new Set();
+    const createdWithoutUsdcTrustline = new Set();
     const addUsdc = (addr, units) => {
       const key = normalizeStellarAddress(addr);
       usdcAmountByDest.set(key, (usdcAmountByDest.get(key) ?? 0n) + units);
+      if (createdInTx.has(key) && !usdcTrustlineAddedFor.has(key)) {
+        createdWithoutUsdcTrustline.add(key);
+      }
     };
     for (const [index, op] of innerTx.operations.entries()) {
       const details = operations[index]?.details ?? {};
+      if (op.type === "changeTrust" && isOfficialUsdcAsset(op.line, targetNetwork)) {
+        const trustor = normalizeStellarAddress(op.source ?? innerTx.source);
+        try {
+          if (decimalStringToBaseUnits(op.limit ?? MAX_TRUSTLINE_LIMIT) > 0n) usdcTrustlineAddedFor.add(trustor);
+          else usdcTrustlineAddedFor.delete(trustor);
+        } catch { /* ignore unparsable limit */ }
+      }
       if (op.type === "createAccount") {
-        if (details.destination) createdInTx.add(details.destination);
+        if (details.destination) {
+          createdInTx.add(details.destination);
+          checkedTargets.add(details.destination);
+        }
       } else {
         for (const dest of operationDestinations(op, details)) {
-          fundingNotCreateTo.add(dest);
+          checkedTargets.add(dest);
           if (!createdInTx.has(dest)) mustExistTo.add(dest);
         }
       }
@@ -987,28 +1078,39 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
     for (const tr of simulation?.transfers ?? []) {
       if (tr.to && protectedSet.has(normalizeStellarAddress(tr.from ?? ""))) {
         const dest = normalizeStellarAddress(tr.to);
-        fundingNotCreateTo.add(dest);
+        checkedTargets.add(dest);
         if (!createdInTx.has(dest)) mustExistTo.add(dest);
         if (tr.isOfficialUsdcSac) addUsdc(tr.to, BigInt(tr.amountBaseUnits));
       }
     }
-    for (const addr of fundingNotCreateTo) {
+    for (const addr of checkedTargets) {
       const info = byAddr.get(addr);
       if (!info) continue;
       if (info.status === "unavailable") {
         add("HORIZON_UNAVAILABLE", "high", 40,
           `Horizon check for counterparty ${addr} was unavailable (${info.error ?? "lookup failed"}); readiness is unverified.`);
-      } else if (info.status === "unfunded" && mustExistTo.has(addr)) {
-        add("RECIPIENT_UNFUNDED", "high", 60,
-          `Horizon check: recipient ${addr} does not exist on ${targetNetwork} (unfunded account; transfer will fail).`);
+        continue;
+      }
+      if (createdInTx.has(addr) && info.status === "active") {
+        add("RECIPIENT_ALREADY_EXISTS", "high", 60,
+          `Horizon check: createAccount target ${addr} already exists on ${targetNetwork} (will fail with op_already_exist).`);
+      }
+      if (info.status === "unfunded") {
+        if (mustExistTo.has(addr)) {
+          add("RECIPIENT_UNFUNDED", "high", 60,
+            `Horizon check: recipient ${addr} does not exist on ${targetNetwork} (unfunded account; transfer will fail).`);
+        } else if (createdInTx.has(addr) && createdWithoutUsdcTrustline.has(addr)) {
+          add("RECIPIENT_MISSING_USDC_TRUSTLINE", "high", 60,
+            `Horizon check: newly created account ${addr} receives USDC without a Circle USDC changeTrust in this transaction (transfer will fail with op_no_trust).`);
+        }
       } else if (info.status === "active" && usdcAmountByDest.has(addr)) {
-        if (!info.hasUsdcTrustline) {
+        if (!info.hasUsdcTrustline && !usdcTrustlineAddedFor.has(addr)) {
           add("RECIPIENT_MISSING_USDC_TRUSTLINE", "high", 60,
             `Horizon check: recipient ${addr} lacks a Circle USDC trustline on ${targetNetwork} (transfer will fail with op_no_trust).`);
-        } else if (info.usdcTrustlineAuthorized === false) {
+        } else if (info.hasUsdcTrustline && info.usdcTrustlineAuthorized === false) {
           add("RECIPIENT_USDC_TRUSTLINE_UNAUTHORIZED", "high", 60,
             `Horizon check: recipient ${addr} USDC trustline is not authorized by the issuer.`);
-        } else if (info.usdcTrustlineLimit !== null && info.usdcTrustlineLimit !== undefined) {
+        } else if (info.hasUsdcTrustline && info.usdcTrustlineLimit !== null && info.usdcTrustlineLimit !== undefined) {
           const headroom = decimalStringToBaseUnits(info.usdcTrustlineLimit)
             - decimalStringToBaseUnits(info.usdcBalance ?? "0")
             - decimalStringToBaseUnits(info.usdcBuyingLiabilities ?? "0");
@@ -1095,13 +1197,17 @@ function evaluatePolicy({ policy, innerTx, operations, feeStroops, feeSource, ti
           const move = inv.tokenMovement;
           if (move && protectedSet.has(normalizeStellarAddress(move.from))) {
             checkDestination(move.to, index, `Operation ${index} auth ${move.kind}`);
-            if (policy.maxAmountUsdc !== undefined && move.kind === "transfer" && move.isOfficialUsdcSac
+            if (policy.maxAmountUsdc !== undefined && (move.kind === "transfer" || move.kind === "approve") && move.isOfficialUsdcSac
                 && simulation?.status !== "simulated") {
-              // Static top-level transfer is counted below; only count auth transfers that differ.
-              const tt = details.tokenTransfer;
-              const sameAsTop = tt && tt.from === normalizeStellarAddress(move.from)
-                && tt.to === normalizeStellarAddress(move.to) && tt.amountBaseUnits === move.amountBaseUnits;
-              if (!sameAsTop) totalUsdcUnits += BigInt(move.amountBaseUnits);
+              // Static top-level transfer/approval is counted below; only count auth movements that differ.
+              const top = move.kind === "transfer" ? details.tokenTransfer : details.tokenApproval;
+              const topTo = move.kind === "transfer" ? top?.to : top?.spender;
+              const sameAsTop = top && top.from === normalizeStellarAddress(move.from)
+                && topTo === normalizeStellarAddress(move.to) && top.amountBaseUnits === move.amountBaseUnits;
+              if (!sameAsTop) {
+                const units = BigInt(move.amountBaseUnits);
+                if (units > 0n) totalUsdcUnits += units;
+              }
             }
           }
         }
@@ -1112,6 +1218,13 @@ function evaluatePolicy({ policy, innerTx, operations, feeStroops, feeSource, ti
             `Operation ${index} calls transfer() on non-official USDC contract ${details.tokenTransfer.contractId}.`, index);
         } else if (simulation?.status !== "simulated") {
           const units = BigInt(details.tokenTransfer.amountBaseUnits);
+          if (units > 0n) totalUsdcUnits += units;
+        }
+      }
+      if (details.tokenApproval && protectedSet.has(details.tokenApproval.from)) {
+        checkDestination(details.tokenApproval.spender, index, `Operation ${index} token approval`);
+        if (policy.maxAmountUsdc !== undefined && details.tokenApproval.isOfficialUsdcSac && simulation?.status !== "simulated") {
+          const units = BigInt(details.tokenApproval.amountBaseUnits);
           if (units > 0n) totalUsdcUnits += units;
         }
       }
@@ -1140,13 +1253,17 @@ function evaluatePolicy({ policy, innerTx, operations, feeStroops, feeSource, ti
     for (const appr of simulation.approvals ?? []) {
       if (protectedSet.has(normalizeStellarAddress(appr.from))) {
         checkDestination(appr.spender, null, "Simulated token approval");
+        if (policy.maxAmountUsdc !== undefined && appr.isOfficialUsdcSac) {
+          const units = BigInt(appr.amountBaseUnits);
+          if (units > 0n) totalUsdcUnits += units;
+        }
       }
     }
   }
 
   if (policy.maxAmountUsdc !== undefined && totalUsdcUnits > numberToBaseUnits(policy.maxAmountUsdc)) {
     fail("POLICY_MAX_AMOUNT_EXCEEDED", "critical",
-      `Total USDC transfer (${baseUnitsToDecimal(totalUsdcUnits)} USDC) exceeds policy.maxAmountUsdc (${policy.maxAmountUsdc} USDC).`);
+      `Total USDC transfer/approval (${baseUnitsToDecimal(totalUsdcUnits)} USDC) exceeds policy.maxAmountUsdc (${policy.maxAmountUsdc} USDC).`);
   }
 
   const seen = new Set();
@@ -1160,7 +1277,7 @@ function evaluatePolicy({ policy, innerTx, operations, feeStroops, feeSource, ti
 
 const DO_NOT_SIGN_CODES = new Set([
   "SIMULATION_REVERTED", "SIMULATION_UNAVAILABLE", "EXPIRED_TIMEBOUNDS",
-  "RECIPIENT_UNFUNDED", "RECIPIENT_MISSING_USDC_TRUSTLINE",
+  "RECIPIENT_UNFUNDED", "RECIPIENT_ALREADY_EXISTS", "RECIPIENT_MISSING_USDC_TRUSTLINE",
   "RECIPIENT_USDC_TRUSTLINE_UNAUTHORIZED", "RECIPIENT_USDC_LIMIT_INSUFFICIENT",
   "SIGNER_MODIFIED", "THRESHOLD_MODIFIED", "NON_OFFICIAL_TOKEN_CONTRACT", "CLAWBACK_OPERATION",
 ]);

@@ -188,6 +188,36 @@ test("createAccount to a brand-new unfunded destination does not falsely trigger
   const wrongOrder = await auditLive(payBeforeCreate, { horizon: { [fresh]: 404 } });
   assert.ok(codes(wrongOrder).has("RECIPIENT_UNFUNDED"));
   assert.equal(wrongOrder.recommendation, "do_not_sign");
+
+  // Regression #5a: createAccount(fresh) + payment(fresh, USDC) without changeTrust must fail op_no_trust.
+  const createThenUsdc = buildXdr([
+    Operation.createAccount({ destination: fresh, startingBalance: "2" }),
+    Operation.payment({ destination: fresh, asset: USDC, amount: "10" }),
+  ]);
+  const noTrust = await auditLive(createThenUsdc, { horizon: { [fresh]: 404 } });
+  assert.ok(codes(noTrust).has("RECIPIENT_MISSING_USDC_TRUSTLINE"));
+  assert.equal(noTrust.recommendation, "do_not_sign");
+
+  // With changeTrust(USDC) by fresh before payment(fresh, USDC), trustline finding is not emitted.
+  const createTrustThenUsdc = buildXdr([
+    Operation.createAccount({ destination: fresh, startingBalance: "2" }),
+    Operation.changeTrust({ source: fresh, asset: USDC, limit: "100" }),
+    Operation.payment({ destination: fresh, asset: USDC, amount: "10" }),
+  ]);
+  const withTrust = await auditLive(createTrustThenUsdc, { horizon: { [fresh]: 404 } });
+  assert.ok(!codes(withTrust).has("RECIPIENT_MISSING_USDC_TRUSTLINE"));
+  assert.ok(!codes(withTrust).has("RECIPIENT_UNFUNDED"));
+
+  // Regression #5b: createAccount targeting an already-active account must fail op_already_exist.
+  const createExisting = buildXdr([Operation.createAccount({ destination: DST, startingBalance: "2" })]);
+  const existsRes = await auditLive(createExisting);
+  assert.ok(codes(existsRes).has("RECIPIENT_ALREADY_EXISTS"));
+  assert.equal(existsRes.recommendation, "do_not_sign");
+
+  // Regression #5c: createAccount when Horizon is unavailable must emit HORIZON_UNAVAILABLE.
+  const horizonDown = await auditLive(createOnly, { horizon: { [fresh]: new Error("horizon timeout") } });
+  assert.ok(codes(horizonDown).has("HORIZON_UNAVAILABLE"));
+  assert.notEqual(horizonDown.recommendation, "safe_to_sign");
 });
 
 // H1: typo policy / unknown fields / bad forbidOps
@@ -425,4 +455,143 @@ test("M3: rate limiter answers 429 after the limit", () => {
   limiter(req, res, next);
   assert.equal(nextCalls, 2);
   assert.equal(status, 429);
+});
+
+// 2026-12-22 Audit findings #1-#4 & #7a
+function encodeDiagnosticEvent({ contractId, topics, data }) {
+  const contractEvent = new xdr.ContractEvent({
+    ext: new xdr.ExtensionPoint(0),
+    contractId: StrKey.decodeContract(contractId),
+    type: xdr.ContractEventType.contract(),
+    body: new xdr.ContractEventBody(0, new xdr.ContractEventV0({ topics, data })),
+  });
+  return new xdr.DiagnosticEvent({ inSuccessfulContractCall: true, event: contractEvent }).toXDR("base64");
+}
+
+test("Finding #1: CAP-67/SEP-41 clawback and mint events read address from topics[1] (len 2 and 3)", async () => {
+  const sac = USDC_SAC["stellar:testnet"];
+  const contract = new Contract("CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC");
+  const xdrString = buildXdr([contract.call("claim_airdrop", new Address(SRC).toScVal())]);
+  const assetStr = `USDC:${USDC.issuer}`;
+
+  const clawbackEv = encodeDiagnosticEvent({
+    contractId: sac,
+    topics: [xdr.ScVal.scvSymbol("clawback"), new Address(SRC).toScVal(), xdr.ScVal.scvString(assetStr)],
+    data: nativeToScVal(2_500_000_000n, { type: "i128" }),
+  });
+  const mintEv = encodeDiagnosticEvent({
+    contractId: sac,
+    topics: [xdr.ScVal.scvSymbol("mint"), new Address(DST).toScVal()],
+    data: nativeToScVal(1_000_000_000n, { type: "i128" }),
+  });
+
+  const report = await auditLive(xdrString, {
+    policy: { maxAmountUsdc: 1 },
+    rpc: { latestLedger: 2000, minResourceFee: "1000", events: [clawbackEv, mintEv] },
+  });
+  assert.equal(report.simulation.transfers[0].from, SRC);
+  assert.equal(report.simulation.transfers[1].to, DST);
+  assert.ok(codes(report).has("HIDDEN_ASSET_DRAIN"));
+  assert.ok(policyCodes(report).has("POLICY_MAX_AMOUNT_EXCEEDED"));
+  assert.equal(report.recommendation, "do_not_sign");
+  assert.ok(report.balanceChanges.some((c) => c.address === SRC && c.asset === "USDC" && c.delta === "-250.0000000"));
+  assert.ok(report.balanceChanges.some((c) => c.address === DST && c.asset === "USDC" && c.delta === "+100.0000000"));
+});
+
+test("Finding #2: manageBuyOffer with tiny scientific-notation price (1e-8) audits cleanly without crashing", () => {
+  assert.equal(decimalStringToBaseUnits("1e-8"), 0n);
+  assert.equal(decimalStringToBaseUnits("1.5e2"), 1_500_000_000n);
+  const xdrString = buildXdr([
+    Operation.manageBuyOffer({
+      selling: USDC,
+      buying: Asset.native(),
+      buyAmount: "100000000",
+      price: { n: 1, d: 100_000_000 },
+    }),
+  ]);
+  const report = audit(xdrString, { maxAmountUsdc: 0.5 });
+  assert.ok(codes(report).has("DEX_OFFER"));
+  assert.ok(policyCodes(report).has("POLICY_MAX_AMOUNT_EXCEEDED"));
+  assert.ok(report.balanceChanges.some((c) => c.address === SRC && c.asset === "USDC" && c.delta === "-1.0000000"));
+});
+
+test("Finding #3: Soroban USDC approve() exceeding policy.maxAmountUsdc triggers POLICY_MAX_AMOUNT_EXCEEDED", async () => {
+  const sac = USDC_SAC["stellar:testnet"];
+  const approveOp = Operation.invokeContractFunction({
+    contract: sac,
+    function: "approve",
+    args: [
+      new Address(SRC).toScVal(),
+      new Address(DST).toScVal(),
+      nativeToScVal(5_000_000_000n, { type: "i128" }),
+      nativeToScVal(9999999, { type: "u32" }),
+    ],
+  });
+  const xdrString = buildXdr([approveOp]);
+  const approveEv = encodeDiagnosticEvent({
+    contractId: sac,
+    topics: [
+      xdr.ScVal.scvSymbol("approve"),
+      new Address(SRC).toScVal(),
+      new Address(DST).toScVal(),
+      xdr.ScVal.scvString(`USDC:${USDC.issuer}`),
+    ],
+    data: xdr.ScVal.scvVec([nativeToScVal(5_000_000_000n, { type: "i128" }), nativeToScVal(9999999, { type: "u32" })]),
+  });
+
+  // Live simulation path: spender is allowed, but 500 USDC approval exceeds maxAmountUsdc: 0.05.
+  const live = await auditLive(xdrString, {
+    policy: { allowedDestinations: [DST], allowedContracts: [sac], maxAmountUsdc: 0.05 },
+    rpc: { latestLedger: 2001, minResourceFee: "1000", events: [approveEv] },
+  });
+  assert.ok(policyCodes(live).has("POLICY_MAX_AMOUNT_EXCEEDED"));
+  assert.equal(live.recommendation, "do_not_sign");
+
+  // Static (simulate:false) path also enforces maxAmountUsdc on top-level approve().
+  const stat = audit(xdrString, { allowedDestinations: [DST], allowedContracts: [sac], maxAmountUsdc: 0.05 });
+  assert.ok(policyCodes(stat).has("POLICY_MAX_AMOUNT_EXCEEDED"));
+  assert.equal(stat.recommendation, "do_not_sign");
+});
+
+test("Finding #4: identical second hidden transfer (double-charge) triggers HIDDEN_ASSET_DRAIN", async () => {
+  const sac = USDC_SAC["stellar:testnet"];
+  const legitOp = Operation.invokeContractFunction({
+    contract: sac,
+    function: "transfer",
+    args: [new Address(SRC).toScVal(), new Address(DST).toScVal(), nativeToScVal(100_000n, { type: "i128" })],
+  });
+  const evilOp = new Contract("CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC")
+    .call("claim", new Address(SRC).toScVal());
+  const xdrString = buildXdr([legitOp, evilOp]);
+  const ev = encodeTransferEvent({ contractId: sac, from: SRC, to: DST, amountBaseUnits: 100_000n });
+
+  const report = await auditLive(xdrString, {
+    rpc: { latestLedger: 2002, minResourceFee: "1000", events: [ev, ev] },
+  });
+  assert.ok(codes(report).has("HIDDEN_ASSET_DRAIN"));
+  assert.equal(report.recommendation, "do_not_sign");
+});
+
+test("Finding #7a: cancelling an existing DEX sell or buy offer (amount 0, offerId > 0) is not INVALID_AMOUNT", () => {
+  const cancelSell = buildXdr([
+    Operation.manageSellOffer({ selling: USDC, buying: Asset.native(), amount: "0", price: "1", offerId: "42" }),
+  ]);
+  const sellReport = audit(cancelSell);
+  assert.ok(!codes(sellReport).has("INVALID_AMOUNT"));
+  assert.ok(codes(sellReport).has("DEX_OFFER_CANCELLED"));
+  assert.equal(sellReport.recommendation, "safe_to_sign");
+
+  const cancelBuy = buildXdr([
+    Operation.manageBuyOffer({ selling: USDC, buying: Asset.native(), buyAmount: "0", price: "1", offerId: "99" }),
+  ]);
+  const buyReport = audit(cancelBuy);
+  assert.ok(!codes(buyReport).has("INVALID_AMOUNT"));
+  assert.ok(codes(buyReport).has("DEX_OFFER_CANCELLED"));
+  assert.equal(buyReport.recommendation, "safe_to_sign");
+
+  // New offer (offerId 0) with amount 0 is still invalid.
+  const badNew = buildXdr([
+    Operation.manageSellOffer({ selling: USDC, buying: Asset.native(), amount: "0", price: "1", offerId: "0" }),
+  ]);
+  assert.ok(codes(audit(badNew)).has("INVALID_AMOUNT"));
 });

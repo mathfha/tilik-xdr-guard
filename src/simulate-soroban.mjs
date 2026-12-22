@@ -103,8 +103,8 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac, targetNetwork, allow
             amountFormatted: formatSevenDecimals(amount),
           });
         }
-      } else if (kind === "mint" && topics.length >= 3) {
-        const to = String(topics[2]);
+      } else if (kind === "mint" && topics.length >= 2) {
+        const to = String(topics[1]);
         const amount = extractAmountBigInt(data);
         if (amount !== null) {
           const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
@@ -135,8 +135,8 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac, targetNetwork, allow
             amountFormatted: formatSevenDecimals(amount),
           });
         }
-      } else if (kind === "clawback" && topics.length >= 3) {
-        const from = String(topics[2]);
+      } else if (kind === "clawback" && topics.length >= 2) {
+        const from = String(topics[1]);
         const amount = extractAmountBigInt(data);
         if (amount !== null) {
           const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
