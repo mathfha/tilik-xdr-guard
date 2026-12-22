@@ -14,6 +14,8 @@ import {
 } from "./audit-xdr.mjs";
 import { buildOpenApiSpec } from "./openapi.mjs";
 import { renderPlaygroundHtml } from "./playground.mjs";
+import { DEMO_LIMITS, runSorobanDemo } from "./demo.mjs";
+import { renderSorobanDemoHtml } from "./demo-page.mjs";
 
 export const PRICE = "$0.01"; // keep low: mainnet runs spend real USDC
 export const LIFETIME_SECONDS = 60; // maxTimeoutSeconds: X402-11 requires 30..300
@@ -75,6 +77,8 @@ export function createRoutes({
   const router = express.Router();
   const paidLimiter = createRateLimiter(paidRateLimit);
   const auditGate = createConcurrencyGate(4);
+  const demoLimiter = createRateLimiter({ limit: 8, windowMs: 60_000 });
+  const demoGate = createConcurrencyGate(3);
   router.use((_req, res, next) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.set(name, value);
     next();
@@ -145,6 +149,30 @@ export function createRoutes({
 
   // Free: OpenAPI 3.1 discovery document with x-payment-info.
   router.get("/openapi.json", (_req, res) => res.json(openApiSpec));
+
+  router.get("/soroban-demo", (_req, res) => {
+    res.type("html").send(renderSorobanDemoHtml());
+  });
+
+  // The free demo accepts a preset name only. The server builds and simulates the unsigned testnet envelope.
+  router.post("/soroban-demo/run/:scenario", demoLimiter, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const { scenario } = req.params;
+    if (!Object.hasOwn(DEMO_LIMITS, scenario)) return res.status(404).json({ error: "Unknown demo preset." });
+    try {
+      await demoGate(req, res, async () => {
+        const report = await runSorobanDemo({
+          maxAmountUsdc: DEMO_LIMITS[scenario],
+          fetchImpl,
+          rpcUrl: network === "stellar:testnet" ? rpcUrl : undefined,
+          horizonUrl: network === "stellar:testnet" ? horizonUrl : undefined,
+        });
+        res.json(report);
+      });
+    } catch {
+      res.status(502).json({ error: "Stellar testnet could not simulate the example. Try again shortly." });
+    }
+  });
 
   // Rate-limit paid requests BEFORE x402 verification so invalid payment-signature spam
   // cannot flood the upstream facilitator /verify endpoint.

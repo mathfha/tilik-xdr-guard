@@ -56,7 +56,7 @@ function workflowJobs(workflow) {
 test("the workflow keeps every key in its place, and every action is pinned to a commit", () => {
   const workflow = read(".github/workflows/wasit.yml");
   const jobs = workflowJobs(workflow);
-  assert.deepEqual(Object.keys(jobs).sort(), ["mainnet-paid", "mainnet-read-only", "testnet"]);
+  assert.deepEqual(Object.keys(jobs).sort(), ["mainnet-paid", "mainnet-read-only", "offline-tests", "testnet", "testnet-deployed"]);
   assert.doesNotMatch(workflow, /pull_request_target/, "never pull_request_target");
 
   // The paid mainnet run: only by hand, only in the GitHub environment with the reviewer, only there the key.
@@ -68,13 +68,16 @@ test("the workflow keeps every key in its place, and every action is pinned to a
   assert.match(jobs["mainnet-paid"], /secrets\.WASIT_MAINNET_PAYER_SECRET/);
 
   // The testnet payer key: never on a pull request.
-  for (const use of workflow.match(/^.*secrets\.WASIT_TESTNET_PAYER.*$/gm) ?? []) {
+  for (const use of jobs.testnet.match(/^.*secrets\.WASIT_TESTNET_PAYER.*$/gm) ?? []) {
     assert.match(use, /github\.event_name != 'pull_request' && secrets\.WASIT_TESTNET_PAYER/, `gated: ${use.trim()}`);
   }
-  assert.doesNotMatch(jobs["mainnet-read-only"] + jobs["mainnet-paid"], /WASIT_TESTNET_PAYER/);
+  assert.doesNotMatch(jobs["mainnet-read-only"] + jobs["mainnet-paid"] + jobs["offline-tests"], /WASIT_TESTNET_PAYER/);
+  assert.match(jobs["testnet-deployed"], /^\s{4}if:.*github\.event_name == 'workflow_dispatch'.*inputs\.run == 'testnet-deployed'.*github\.ref == 'refs\/heads\/main'/m);
+  assert.match(jobs["testnet-deployed"], /STELLAR_PRIVATE_KEY:.*secrets\.WASIT_TESTNET_PAYER/);
+  assert.doesNotMatch(jobs["offline-tests"], /secrets\./);
 
   // The mainnet facilitator key: only in the read-only mainnet job, which never runs on a pull request.
-  assert.doesNotMatch(jobs.testnet + jobs["mainnet-paid"], /OZ_MAINNET_API_KEY/);
+  assert.doesNotMatch(jobs.testnet + jobs["testnet-deployed"] + jobs["offline-tests"] + jobs["mainnet-paid"], /OZ_MAINNET_API_KEY/);
   assert.match(jobs["mainnet-read-only"], /^\s{4}if:.*github\.event_name == 'push'/m);
   assert.doesNotMatch(jobs["mainnet-read-only"].match(/^\s{4}if:.*$/m)[0], /pull_request/);
   assert.doesNotMatch(jobs["mainnet-read-only"], /tier:/, "read-only on mainnet");

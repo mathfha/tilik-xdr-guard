@@ -846,6 +846,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       <h1 id="page-title">Inspect, simulate, and guard every Stellar transaction</h1>
       <div class="hero-actions">
         <a class="btn btn-cobalt" href="#probe">Request 402 quote</a>
+        <a class="btn" href="/soroban-demo">Live Soroban demo</a>
         <a class="btn" href="/openapi.json" target="_blank" rel="noopener">View OpenAPI</a>
       </div>
     </section>

@@ -568,12 +568,17 @@ function assetLabel(asset, targetNetwork) {
   return formatAsset(asset);
 }
 
-export function protectedAccounts({ innerTx, feeSource }) {
+function protectedAccounts({ innerTx, feeSource, operations }) {
   const set = new Set();
   const add = (addr) => { if (addr) set.add(normalizeStellarAddress(addr)); };
   add(innerTx.source);
   add(feeSource);
   for (const op of innerTx.operations) add(op.source ?? innerTx.source);
+  for (const { details } of operations) {
+    add(details?.tokenTransfer?.from);
+    add(details?.tokenApproval?.from);
+    for (const entry of details?.authEntries ?? []) add(entry.address);
+  }
   return set;
 }
 
@@ -750,7 +755,7 @@ function computeBalanceChanges({ innerTx, operations, simulation, targetNetwork,
   return { changes, partial: unreflected.length > 0, unreflected: [...new Set(unreflected)] };
 }
 
-function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBounds, preconditions, memo, simulation, counterparties, counterpartyCheck, targetNetwork, sellerNetwork, policy, nowSeconds }) {
+function analyzeFindings({ innerTx, operations, protectedSet, feeStroops, feeSource, timeBounds, preconditions, memo, simulation, counterparties, counterpartyCheck, targetNetwork, sellerNetwork, policy, nowSeconds }) {
   const findings = [];
   const add = (code, severity, scoreImpact, message, operationIndex = null) => {
     findings.push(
@@ -759,7 +764,6 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
         : { code, severity, scoreImpact, message, operationIndex },
     );
   };
-  const protectedSet = protectedAccounts({ innerTx, feeSource });
 
   if (sellerNetwork && targetNetwork !== sellerNetwork) {
     add("NETWORK_CONTEXT_MISMATCH", "medium", 25,
@@ -1073,10 +1077,13 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
       if (op.type === "payment" && isOfficialUsdcAsset(op.asset, targetNetwork)) addUsdc(op.destination, decimalStringToBaseUnits(op.amount));
       if (op.type === "createClaimableBalance" && isOfficialUsdcAsset(op.asset, targetNetwork))
         for (const c of details.claimants ?? []) addUsdc(c, decimalStringToBaseUnits(op.amount));
-      if (details.tokenTransfer?.isOfficialUsdcSac) addUsdc(details.tokenTransfer.to, BigInt(details.tokenTransfer.amountBaseUnits));
+      if (details.tokenTransfer?.isOfficialUsdcSac) {
+        // Keep checking the declared recipient's trustline. A successful simulation supplies the amount.
+        addUsdc(details.tokenTransfer.to, simulation?.status === "simulated" ? 0n : BigInt(details.tokenTransfer.amountBaseUnits));
+      }
     }
     for (const tr of simulation?.transfers ?? []) {
-      if (tr.to && protectedSet.has(normalizeStellarAddress(tr.from ?? ""))) {
+      if (tr.to && (tr.isOfficialUsdcSac || protectedSet.has(normalizeStellarAddress(tr.from ?? "")))) {
         const dest = normalizeStellarAddress(tr.to);
         checkedTargets.add(dest);
         if (!createdInTx.has(dest)) mustExistTo.add(dest);
@@ -1130,13 +1137,12 @@ function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBound
   return findings;
 }
 
-function evaluatePolicy({ policy, innerTx, operations, feeStroops, feeSource, timeBounds, targetNetwork, nowSeconds, simulation }) {
+function evaluatePolicy({ policy, innerTx, operations, protectedSet, feeStroops, timeBounds, targetNetwork, nowSeconds, simulation }) {
   if (!policy) return [];
   const violations = [];
   const fail = (code, severity, message, operationIndex = null) => {
     violations.push(operationIndex === null ? { code, severity, message } : { code, severity, message, operationIndex });
   };
-  const protectedSet = protectedAccounts({ innerTx, feeSource });
 
   if (policy.maxFeeXlm !== undefined) {
     if (BigInt(feeStroops) > numberToBaseUnits(policy.maxFeeXlm)) {
@@ -1410,14 +1416,15 @@ function assembleReport({ parsed, isFeeBump, innerTx, targetNetwork, sellerNetwo
   const timeBounds = evaluateTimeBounds(innerTx.timeBounds, nowSeconds);
   const preconditions = readPreconditions(innerTx);
   const operations = innerTx.operations.map((op, index) => summarizeOperation(op, index, innerTx.source, targetNetwork));
+  const protectedSet = protectedAccounts({ innerTx, feeSource, operations });
   const x402Payment = operations.find((op) => op.details?.tokenTransfer)?.details.tokenTransfer ?? null;
   const balance = computeBalanceChanges({ innerTx, operations, simulation, targetNetwork, feeStroops, feeSource });
   const findings = analyzeFindings({
-    innerTx, operations, feeStroops, feeSource, timeBounds, preconditions, memo,
+    innerTx, operations, protectedSet, feeStroops, feeSource, timeBounds, preconditions, memo,
     simulation, counterparties, counterpartyCheck, targetNetwork, sellerNetwork, policy, nowSeconds,
   });
   const policyViolations = evaluatePolicy({
-    policy, innerTx, operations, feeStroops, feeSource, timeBounds, targetNetwork, nowSeconds, simulation,
+    policy, innerTx, operations, protectedSet, feeStroops, timeBounds, targetNetwork, nowSeconds, simulation,
   });
   const { riskScore, riskLevel, recommendation } = scoreSummary(findings, policyViolations);
   const explanation = buildExplanation({
@@ -1442,7 +1449,7 @@ function assembleReport({ parsed, isFeeBump, innerTx, targetNetwork, sellerNetwo
     preconditions,
     signaturesCount: parsed.signatures.length,
     innerSignaturesCount: isFeeBump ? innerTx.signatures.length : parsed.signatures.length,
-    protectedAccounts: [...protectedAccounts({ innerTx, feeSource })],
+    protectedAccounts: [...protectedSet],
     operationsCount: operations.length,
     operations,
     x402Payment,

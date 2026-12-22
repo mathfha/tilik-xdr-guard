@@ -7,6 +7,7 @@ Built for **Workshop and Build a Mini Agent** (Stellar x Rise In x Wasit Labs) a
 ### Live Service, Demo & Verified Conformance Proof
 
 - **Live Workbench & API (Stellar Testnet):** https://tilik-xdr-guard.vercel.app
+- **Live Soroban Demo:** [Simulate a testnet USDC transfer](https://tilik-xdr-guard.vercel.app/soroban-demo) under two spending limits, without a wallet.
 - **Video Demo & UX Walkthrough (3m 13s):** [Watch on YouTube](https://youtu.be/FmPshlu34DY)
 - **Wasit Report Issue:** [wasit-labs/wasit#107](https://github.com/wasit-labs/wasit/issues/107) | **UX Session Notes:** [docs/ux-session.md](docs/ux-session.md)
 - **Testnet Payment Checks (`X402-01`..`X402-11`):** **11/11 PASS** (`X402-06` settled `$0.01` USDC on-chain: [Stellar Expert testnet tx](https://stellar.expert/explorer/testnet/tx/341a38194d5c413a00dd1754be4534485179f4d0418f76faca1507bb168bfd26); `X402-11` refused invalid request with zero settlement)

@@ -18,6 +18,16 @@
         "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
       }
     },
+    "testnet-deployed": {
+      "baseUrl": "https://tilik-xdr-guard.vercel.app",
+      "network": "stellar:testnet",
+      "operatedByMe": true,
+      "maxRunUsd": 0.05,
+      "pinned": {
+        "payTo": "GDQUVW25RTNSHI7XMJQFFQIWZD7NKKUBARUQV375BDCK7VNMAGHWYJ5I",
+        "asset": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+      }
+    },
     "mainnet": {
       "baseUrl": "http://127.0.0.1:4414",
       "network": "stellar:pubnet",

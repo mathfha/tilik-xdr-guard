@@ -314,6 +314,7 @@ test("C2: excess auth entry authorizing a different transfer is critical", async
   assert.equal(report.recommendation, "do_not_sign");
   assert.equal(report.operations[0].details.authEntries.length, 1);
   assert.equal(report.operations[0].details.authEntries[0].address, kp.publicKey());
+  assert.ok(report.protectedAccounts.includes(kp.publicKey()));
 });
 
 test("C2: upload/deploy host functions are flagged and blocked by allowedContracts", () => {
@@ -322,6 +323,62 @@ test("C2: upload/deploy host functions are flagged and blocked by allowedContrac
   assert.ok(codes(report).has("SOROBAN_DEPLOY_OR_UPLOAD"));
   assert.ok(policyCodes(report).has("POLICY_CONTRACT_NOT_ALLOWED"));
   assert.equal(report.recommendation, "do_not_sign");
+});
+
+test("Soroban USDC budget includes a separate transfer authorizer", async () => {
+  const signer = Keypair.random();
+  const from = signer.publicKey();
+  const contractId = USDC_SAC["stellar:testnet"];
+  const amountBaseUnits = 100_000n;
+  const args = [new Address(from).toScVal(), new Address(DST).toScVal(), nativeToScVal(amountBaseUnits, { type: "i128" })];
+  const invocation = new xdr.SorobanAuthorizedInvocation({
+    function: new xdr.SorobanAuthorizedFunction(
+      xdr.SorobanAuthorizedFunctionType.sorobanAuthorizedFunctionTypeContractFn(),
+      new xdr.InvokeContractArgs({ contractAddress: new Address(contractId).toScAddress(), functionName: "transfer", args }),
+    ),
+    subInvocations: [],
+  });
+  const entry = await authorizeInvocation({
+    signer, validUntilLedgerSeq: 2000, invocation, networkPassphrase: Networks.TESTNET,
+  });
+  const candidate = buildXdr([
+    Operation.invokeContractFunction({ contract: contractId, function: "transfer", args, auth: [entry] }),
+  ], { memo: false });
+  const rpc = {
+    latestLedger: 1000, minResourceFee: "1000",
+    events: [encodeTransferEvent({ contractId, from, to: DST, amountBaseUnits })],
+  };
+  const policy = { expectedPayTo: DST, allowedContracts: [contractId] };
+  const blocked = await auditLive(candidate, { rpc, policy: { ...policy, maxAmountUsdc: 0.005 } });
+  assert.ok(blocked.protectedAccounts.includes(from));
+  assert.ok(policyCodes(blocked).has("POLICY_MAX_AMOUNT_EXCEEDED"));
+  assert.equal(blocked.recommendation, "do_not_sign");
+  const allowed = await auditLive(candidate, { rpc, policy: { ...policy, maxAmountUsdc: 0.01 } });
+  assert.equal(allowed.recommendation, "safe_to_sign");
+});
+
+test("Soroban recipient capacity uses each actual simulated transfer once", async () => {
+  const contractId = USDC_SAC["stellar:testnet"];
+  const amountBaseUnits = 100_000_000n;
+  const candidate = buildXdr([new Contract(contractId).call("transfer",
+    new Address(SRC).toScVal(), new Address(DST).toScVal(), nativeToScVal(amountBaseUnits, { type: "i128" }),
+  )], { memo: false });
+  const event = encodeTransferEvent({ contractId, from: SRC, to: DST, amountBaseUnits });
+  for (const [limit, events, insufficient] of [
+    ["9", [event], true],
+    ["10", [event], false],
+    ["15", [event], false],
+    ["15", [event, event], true],
+  ]) {
+    const report = await auditLive(candidate, {
+      rpc: { latestLedger: 1000, minResourceFee: "1000", events },
+      horizon: { [DST]: { balances: [{
+        asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: USDC.issuer,
+        balance: "0", limit, is_authorized: true, buying_liabilities: "0",
+      }] } },
+    });
+    assert.equal(codes(report).has("RECIPIENT_USDC_LIMIT_INSUFFICIENT"), insufficient, `limit=${limit}, transfers=${events.length}`);
+  }
 });
 
 // H2: Horizon truncation / unavailable / trustline authorization+limit
