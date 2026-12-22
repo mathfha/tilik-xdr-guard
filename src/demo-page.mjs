@@ -42,8 +42,16 @@ export function renderSorobanDemoHtml() {
     nav a { display: inline-flex; align-items: center; min-height: 44px; }
     .wordmark { margin-right: auto; color: var(--ink); font-size: 1.35rem; font-weight: 700; text-decoration: none; }
     .wordmark span { color: var(--accent); }
-    .back { color: var(--ink); padding-inline: .75rem; border: 1px solid var(--line); border-radius: .55rem; text-decoration: none; }
-    .back:hover { background: var(--inset); }
+    .back {
+      gap: .55rem; padding-inline: .4rem .65rem; border-radius: .55rem;
+      color: var(--muted); font-size: .9rem; font-weight: 600; text-decoration: none;
+    }
+    .back:hover { background: var(--inset); color: var(--ink); }
+    .back-icon {
+      display: grid; place-items: center; width: 2rem; height: 2rem;
+      border-radius: .45rem; background: var(--accent-surface); color: var(--accent);
+      font-size: 1.05rem; line-height: 1;
+    }
     main { padding-block: clamp(1.8rem, 5vw, 3.7rem) 2rem; }
     .kicker { color: var(--accent); margin-bottom: .6rem; font: 500 .78rem/1.4 var(--mono); text-transform: uppercase; }
     h1 { margin: 0 0 .8rem; font-size: clamp(2rem, 5.4vw, 3.6rem); line-height: 1.05; letter-spacing: -.045em; text-wrap: balance; }
@@ -52,18 +60,20 @@ export function renderSorobanDemoHtml() {
     h3 { font-size: .97rem; }
     p { margin: 0; }
     .intro { max-width: 63ch; color: var(--muted); }
-    .workbench { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr); gap: 1rem; margin-block: 1.6rem; align-items: start; }
+    .workbench { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1.6rem; }
     .panel {
       padding: clamp(1rem, 2.8vw, 1.6rem); border: 1px solid var(--line);
       border-radius: 1rem; min-width: 0; background: var(--panel);
     }
+    #demo, .audit-panel { display: flex; flex-direction: column; }
+    .action { margin-top: auto; padding-top: .9rem; }
     .transaction {
       margin-block: .9rem 1rem; padding: .85rem 1rem; border-radius: .65rem; background: var(--accent-surface);
     }
     .transaction-caption, .metric-label { color: var(--muted); font-size: .85rem; }
     .amount { font: 500 clamp(1.4rem, 3.2vw, 1.85rem)/1.35 var(--mono); letter-spacing: -.04em; }
     .amount small { color: var(--accent); font: 500 .88rem var(--mono); letter-spacing: normal; }
-    fieldset { margin: 0 0 1rem; padding: 0; border: 0; min-width: 0; }
+    fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
     legend { margin-bottom: .55rem; padding: 0; font-weight: 600; }
     .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
     .option {
@@ -94,6 +104,14 @@ export function renderSorobanDemoHtml() {
     .bar { height: .42rem; margin: .32rem 0 .65rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
     .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
     .comparison[data-over] .bar--transfer span { background: var(--red); }
+    .audit-empty {
+      flex: 1; display: grid; align-content: center; gap: .7rem; min-height: 12rem;
+      margin-top: .9rem; padding: 1rem; border-radius: .65rem; border: 1px dashed var(--line);
+      background: var(--inset); color: var(--muted); font-size: .9rem;
+    }
+    .audit-empty[hidden] { display: none; }
+    .audit-empty p { max-width: 30ch; }
+    .audit-empty h3 { color: var(--ink); }
     #verdict {
       margin-top: .9rem; padding: .6rem .75rem; border-radius: .55rem; background: var(--inset);
       font-weight: 700; overflow-wrap: anywhere;
@@ -111,13 +129,16 @@ export function renderSorobanDemoHtml() {
     .balance-row strong { font: 500 .86rem/1.5 var(--mono); }
     .balance-row span { color: var(--muted); }
     #balance-note { margin-top: .5rem; font-size: .88rem; }
-    pre { padding: .75rem; margin-top: 0; border-radius: .55rem; background: var(--inset); white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.55 var(--mono); }
+    pre { padding: .75rem; margin-top: 0; border-radius: .55rem; background: var(--inset); max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.55 var(--mono); }
     details { margin-top: .65rem; }
     summary { cursor: pointer; color: var(--accent); padding: .65rem 0; min-height: 44px; }
     .evidence { border-top: 1px solid var(--line); font-size: .9rem; }
     .evidence a { color: var(--muted); }
     .evidence a:hover { color: var(--accent); }
-    @media (max-width: 720px) { .workbench { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 720px) {
+      .workbench { grid-template-columns: minmax(0, 1fr); }
+      .audit-empty { min-height: 8rem; }
+    }
     @media (max-width: 360px) { .options { grid-template-columns: minmax(0, 1fr); } }
     @media (prefers-reduced-motion: no-preference) {
       button { transition: scale 120ms ease; }
@@ -129,7 +150,7 @@ export function renderSorobanDemoHtml() {
   <header>
     <nav class="wrap" aria-label="Primary">
       <a class="wordmark" href="/">Tilik<span>.</span></a>
-      <a class="back" href="/">← Back to workbench</a>
+      <a class="back" href="/" aria-label="Back to workbench"><span class="back-icon" aria-hidden="true">←</span> Workbench</a>
     </nav>
   </header>
   <main class="wrap">
@@ -157,12 +178,6 @@ export function renderSorobanDemoHtml() {
             </label>
           </div>
         </fieldset>
-        <button type="submit">Run live simulation</button>
-      </form>
-
-      <section class="panel" aria-labelledby="result-heading">
-        <h2 id="result-heading">Audit result</h2>
-        <p id="status" role="status">Run the simulation for the live ledger and verdict.</p>
         <div class="comparison" id="preview">
           <div class="comparison-head">
             <h3>Spending preview</h3>
@@ -172,6 +187,16 @@ export function renderSorobanDemoHtml() {
           <div class="bar bar--transfer" aria-hidden="true"><span style="width:${DEMO_TRANSFER_USDC / DEMO_LIMITS.standard * 100}%"></span></div>
           <div class="bar-label"><span>Selected limit</span><output id="selected-limit">${DEMO_LIMITS.standard} USDC</output></div>
           <div class="bar" aria-hidden="true"><span id="limit-bar" style="width:100%"></span></div>
+        </div>
+        <div class="action"><button type="submit">Run live simulation</button></div>
+      </form>
+
+      <section class="panel audit-panel" aria-labelledby="result-heading">
+        <h2 id="result-heading">Audit result</h2>
+        <p id="status" role="status"></p>
+        <div class="audit-empty" id="audit-empty">
+          <h3>Ready to simulate</h3>
+          <p>The live report will show the ledger, estimated resource fee, and predicted balance changes.</p>
         </div>
         <div id="report" hidden>
           <p id="verdict"></p>
@@ -186,7 +211,7 @@ export function renderSorobanDemoHtml() {
             <h3>Findings</h3>
             <ul id="findings"></ul>
           </div>
-          <details><summary>Inspect report JSON</summary><pre id="json"></pre></details>
+          <details><summary>Inspect report JSON</summary><pre id="json" tabindex="0" aria-label="Audit report JSON"></pre></details>
         </div>
       </section>
     </div>
@@ -206,6 +231,7 @@ export function renderSorobanDemoHtml() {
     const button = form.querySelector("button");
     const status = document.getElementById("status");
     const preview = document.getElementById("preview");
+    const empty = document.getElementById("audit-empty");
     const report = document.getElementById("report");
 
     function showPreview() {
@@ -219,9 +245,9 @@ export function renderSorobanDemoHtml() {
 
     form.addEventListener("change", () => {
       report.hidden = true;
-      preview.hidden = false;
+      empty.hidden = false;
       status.removeAttribute("data-error");
-      status.textContent = "Run the simulation to check this spending limit.";
+      status.textContent = "";
       showPreview();
     });
     showPreview();
@@ -255,7 +281,7 @@ export function renderSorobanDemoHtml() {
       button.disabled = true;
       button.textContent = "Running simulation…";
       report.hidden = true;
-      preview.hidden = false;
+      empty.hidden = false;
       status.removeAttribute("data-error");
       status.textContent = "Calling Stellar testnet RPC…";
       try {
@@ -282,7 +308,7 @@ export function renderSorobanDemoHtml() {
         document.getElementById("findings").replaceChildren(...findings);
         document.getElementById("review").hidden = !findings.length;
         document.getElementById("json").textContent = JSON.stringify(result, null, 2);
-        preview.hidden = true;
+        empty.hidden = true;
         report.hidden = false;
         status.textContent = result.simulation.status === "reverted" ? "Simulation reverted on Stellar testnet." : "Simulation completed on Stellar testnet.";
       } catch (error) {
