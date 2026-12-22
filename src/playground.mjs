@@ -321,23 +321,24 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     /* Featured Endpoint Showcase Split */
     .featured-split {
       display: grid;
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-      gap: clamp(24px, 4vw, 48px);
-      align-items: center;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: clamp(24px, 3.5vw, 40px);
+      align-items: stretch;
       padding-bottom: clamp(44px, 6vw, 72px);
     }
     .featured-split > * { min-width: 0; max-width: 100%; }
 
     .verdict-canvas {
       border-radius: 20px;
-      padding: clamp(20px, 3vw, 32px);
-      min-height: 400px;
+      padding: clamp(24px, 3vw, 32px);
+      height: 100%;
+      min-height: 420px;
       min-width: 0;
       max-width: 100%;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 20px;
+      gap: 22px;
       color: #FFFFFF;
       background: #141B2D;
       box-shadow: var(--shadow-card);
@@ -425,7 +426,17 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     }
 
     /* Right Endpoint Panel */
-    .inspect-panel { display: grid; gap: 18px; min-width: 0; max-width: 100%; }
+    .inspect-panel {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      height: 100%;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .inspect-head { display: grid; gap: 14px; }
+    .inspect-foot { display: grid; gap: 10px; }
     .preset-meta { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .status-avatar {
       width: 42px;
@@ -812,17 +823,19 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       </div>
 
       <div class="inspect-panel">
-        <div class="preset-meta">
-          <div class="status-avatar cobalt" id="heroAvatar">X402</div>
-          <div>
-            <div class="meta-kicker">Paid Firewall Route</div>
-            <div class="meta-name mono">POST ${safeRoute}</div>
+        <div class="inspect-head">
+          <div class="preset-meta">
+            <div class="status-avatar cobalt" id="heroAvatar">X402</div>
+            <div>
+              <div class="meta-kicker">Paid Firewall Route</div>
+              <div class="meta-name mono">POST ${safeRoute}</div>
+            </div>
           </div>
-        </div>
 
-        <div>
-          <h2 class="panel-title">Pre-Sign XDR Audit</h2>
-          <p class="panel-subtitle">Pay per verification inside the HTTP request cycle with no signup and no API key.</p>
+          <div>
+            <h2 class="panel-title">Pre-Sign XDR Audit</h2>
+            <p class="panel-subtitle">Pay per verification inside the HTTP request cycle with no signup and no API key.</p>
+          </div>
         </div>
 
         <div class="metric-card">
@@ -850,11 +863,13 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
           </div>
         </div>
 
-        <div class="stack-actions">
-          <button class="btn btn-cobalt" id="heroProbeBtn" type="button">Request HTTP 402 quote</button>
-          <a class="btn btn-soft" href="#probe">Test with custom XDR</a>
+        <div class="inspect-foot">
+          <div class="stack-actions">
+            <button class="btn btn-cobalt" id="heroProbeBtn" type="button">Request HTTP 402 quote</button>
+            <a class="btn btn-soft" href="#probe">Test with custom XDR</a>
+          </div>
+          <p class="panel-footnote">Invalid XDR or policy payloads return HTTP 400 and are never settled on-chain.</p>
         </div>
-        <p class="panel-footnote">Invalid XDR or policy payloads return HTTP 400 and are never settled on-chain.</p>
       </div>
     </section>
 
