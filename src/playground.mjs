@@ -177,12 +177,12 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     .stellar-lockup {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding-left: 12px;
+      gap: 8px;
+      padding-left: 14px;
       border-left: 1px solid var(--border);
-      font-size: 0.82rem;
+      font-size: 0.94rem;
       font-weight: 600;
-      color: var(--ink-muted);
+      color: var(--ink);
       white-space: nowrap;
     }
 
@@ -298,8 +298,8 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 7px;
-      font-size: 0.88rem;
+      gap: 8px;
+      font-size: 0.94rem;
       font-weight: 600;
       color: var(--cobalt-text);
       margin: 0 0 12px;
@@ -367,10 +367,10 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     .canvas-ledger {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
       font-family: var(--mono);
-      font-size: 0.78rem;
-      color: rgba(255, 255, 255, 0.86);
+      font-size: 0.82rem;
+      color: rgba(255, 255, 255, 0.9);
     }
 
     .canvas-center { display: grid; gap: 14px; min-width: 0; }
@@ -747,7 +747,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
     <div class="topbar-inner">
       <div class="brand">
         <a class="wordmark" href="#overview">Tilik<span class="wordmark-dot">.</span></a>
-        <span class="stellar-lockup" aria-label="Built on Stellar">${stellarMark(16)}<span>Stellar</span></span>
+        <span class="stellar-lockup" aria-label="Built on Stellar">${stellarMark(26)}<span>Stellar</span></span>
       </div>
 
       <nav class="nav-links" aria-label="Primary">
@@ -785,7 +785,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
 
   <main id="overview">
     <section class="container hero" aria-labelledby="page-title">
-      <p class="hero-kicker">${stellarMark(15)}<span>Stellar x402 Pre-Sign Firewall</span></p>
+      <p class="hero-kicker">${stellarMark(22)}<span>Stellar x402 Pre-Sign Firewall</span></p>
       <h1 id="page-title">Inspect, simulate, and guard every Stellar transaction</h1>
       <div class="hero-actions">
         <a class="btn btn-cobalt" href="#probe">Request 402 quote</a>
@@ -797,7 +797,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
       <div class="verdict-canvas" id="heroCanvas">
         <div class="canvas-top">
           <span class="canvas-seal" id="heroSeal">X402 ENDPOINT READY</span>
-          <span class="canvas-ledger" id="heroStatus">${stellarMark(16)}<span>POST ${safeRoute}</span></span>
+          <span class="canvas-ledger" id="heroStatus">${stellarMark(24)}<span>POST ${safeRoute}</span></span>
         </div>
         <div class="canvas-center">
           <div class="canvas-hero-num" id="heroAmount">${safePrice} USDC</div>
@@ -1024,7 +1024,7 @@ export function renderPlaygroundHtml({ payTo, asset = "", price, route, lifetime
   <footer>
     <div class="container footer-inner">
       <div class="footer-meta">
-        <div class="footer-brand">${stellarMark(16)}<span><strong>Tilik.</strong> Pre-sign Stellar and Soroban transaction firewall over x402.</span></div>
+        <div class="footer-brand">${stellarMark(22)}<span><strong>Tilik.</strong> Pre-sign Stellar and Soroban transaction firewall over x402.</span></div>
         <div class="mono" style="font-size:0.76rem;word-break:break-all">payTo ${safePayTo} | ${safePrice} USDC</div>
       </div>
       <div class="footer-links">
