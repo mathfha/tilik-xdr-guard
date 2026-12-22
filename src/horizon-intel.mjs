@@ -1,7 +1,8 @@
 // Live Stellar Horizon counterparty & account readiness intelligence for Tilik v2.
-// Checks whether destination accounts exist on-chain, hold a USDC trustline, use multisig,
-// advertise a home_domain, or enable clawback/auth_revocable flags.
-import { StrKey } from "@stellar/stellar-sdk";
+// Checks whether destination accounts exist on-chain, hold an authorized USDC trustline
+// with enough headroom, use multisig, advertise a home_domain, or enable clawback flags.
+// Muxed (M...) addresses are normalized to their base account before lookup.
+import { MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 
 export const HORIZON_URLS = {
   "stellar:testnet": "https://horizon-testnet.stellar.org",
@@ -14,7 +15,18 @@ const USDC_CLASSIC_ISSUER = {
 };
 
 const HORIZON_TIMEOUT_MS = 4000;
-const MAX_COUNTERPARTIES = 5;
+export const MAX_COUNTERPARTIES = 25;
+
+function normalizeAddress(address) {
+  if (typeof address === "string" && StrKey.isValidMed25519PublicKey(address)) {
+    try {
+      return MuxedAccount.fromAddress(address, "0").baseAccount().accountId();
+    } catch {
+      return address;
+    }
+  }
+  return address;
+}
 
 async function inspectSingleAccount(address, { horizonUrl, usdcIssuer, fetchImpl }) {
   try {
@@ -31,6 +43,9 @@ async function inspectSingleAccount(address, { horizonUrl, usdcIssuer, fetchImpl
         xlmBalance: "0.0000000",
         hasUsdcTrustline: false,
         usdcBalance: null,
+        usdcTrustlineAuthorized: null,
+        usdcTrustlineLimit: null,
+        usdcBuyingLiabilities: null,
         signersCount: 0,
         homeDomain: null,
         flags: { authRequired: false, authRevocable: false, authClawbackEnabled: false },
@@ -42,7 +57,10 @@ async function inspectSingleAccount(address, { horizonUrl, usdcIssuer, fetchImpl
     }
 
     const account = await res.json();
-    const balances = Array.isArray(account.balances) ? account.balances : [];
+    if (!account || typeof account !== "object" || !Array.isArray(account.balances)) {
+      return { address, status: "unavailable", exists: null, error: "Horizon returned a malformed account response" };
+    }
+    const balances = account.balances;
     const native = balances.find((b) => b.asset_type === "native");
     const usdc = balances.find((b) => b.asset_code === "USDC" && b.asset_issuer === usdcIssuer);
     const flags = account.flags ?? {};
@@ -51,9 +69,13 @@ async function inspectSingleAccount(address, { horizonUrl, usdcIssuer, fetchImpl
       address,
       status: "active",
       exists: true,
+      sequence: account.sequence ?? null,
       xlmBalance: native?.balance ?? "0.0000000",
       hasUsdcTrustline: Boolean(usdc),
       usdcBalance: usdc?.balance ?? null,
+      usdcTrustlineAuthorized: usdc ? usdc.is_authorized !== false : null,
+      usdcTrustlineLimit: usdc?.limit ?? null,
+      usdcBuyingLiabilities: usdc?.buying_liabilities ?? null,
       signersCount: Array.isArray(account.signers) ? account.signers.length : 1,
       homeDomain: account.home_domain ?? null,
       flags: {
@@ -78,14 +100,28 @@ export async function inspectCounterparties({
   horizonUrl,
   fetchImpl = globalThis.fetch,
 }) {
-  const uniqueG = [...new Set(addresses.filter((a) => typeof a === "string" && StrKey.isValidEd25519PublicKey(a)))].slice(
-    0,
-    MAX_COUNTERPARTIES,
-  );
-  if (uniqueG.length === 0) return [];
+  const normalized = [...new Set(
+    addresses.filter((a) => typeof a === "string").map(normalizeAddress),
+  )];
+  const gAddresses = normalized.filter((a) => StrKey.isValidEd25519PublicKey(a));
+  const skippedContracts = normalized.filter((a) => StrKey.isValidContract(a));
+  const checked = gAddresses.slice(0, MAX_COUNTERPARTIES);
+  const check = {
+    totalRequested: gAddresses.length,
+    checkedCount: checked.length,
+    truncated: gAddresses.length > checked.length,
+    skippedContracts,
+  };
+  if (checked.length === 0) return { counterparties: [], check };
 
-  const base = (horizonUrl ?? process.env.HORIZON_URL ?? HORIZON_URLS[targetNetwork]).replace(/\/$/, "");
+  const envOverride = targetNetwork === "stellar:pubnet"
+    ? process.env.HORIZON_URL_PUBNET
+    : process.env.HORIZON_URL_TESTNET ?? process.env.HORIZON_URL;
+  const base = (horizonUrl ?? envOverride ?? HORIZON_URLS[targetNetwork]).replace(/\/$/, "");
   const usdcIssuer = USDC_CLASSIC_ISSUER[targetNetwork];
 
-  return Promise.all(uniqueG.map((address) => inspectSingleAccount(address, { horizonUrl: base, usdcIssuer, fetchImpl })));
+  const counterparties = await Promise.all(
+    checked.map((address) => inspectSingleAccount(address, { horizonUrl: base, usdcIssuer, fetchImpl })),
+  );
+  return { counterparties, check };
 }

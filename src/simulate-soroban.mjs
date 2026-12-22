@@ -8,6 +8,20 @@ export const SOROBAN_RPC_URLS = {
   "stellar:pubnet": "https://mainnet.sorobanrpc.com",
 };
 
+// Stellar Asset Contracts whose events may be treated as asset transfers. Any other
+// contract's transfer-like events are reported as unverified and excluded from
+// balance changes and policy amounts, unless the caller's policy allows that contract.
+export const KNOWN_SAC = {
+  "stellar:testnet": {
+    CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA: "USDC",
+    CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC: "XLM",
+  },
+  "stellar:pubnet": {
+    CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75: "USDC",
+    CAS3J7GYLGKMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA: "XLM",
+  },
+};
+
 const SOROBAN_OP_TYPES = new Set(["invokeHostFunction", "extendFootprintTtl", "restoreFootprint"]);
 const SIMULATION_TIMEOUT_MS = 5000;
 
@@ -32,20 +46,26 @@ function extractAmountBigInt(data) {
   return null;
 }
 
-function normalizeAssetLabel(rawAsset, contractId, officialUsdcSac) {
+function normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac) {
   if (contractId && contractId === officialUsdcSac) return "USDC";
-  if (typeof rawAsset === "string" && rawAsset.trim() !== "") {
-    if (rawAsset === "native") return "XLM";
-    const colon = rawAsset.indexOf(":");
-    return colon > 0 ? rawAsset.slice(0, colon) : rawAsset;
-  }
+  const known = KNOWN_SAC[targetNetwork]?.[contractId];
+  if (known) return known;
+  // Never trust the event's self-declared asset label: a hostile contract can
+  // emit topics claiming "USDC:<official issuer>" from a non-SAC contract.
   return contractId ? `TOKEN:${contractId.slice(0, 8)}...` : "UNKNOWN";
 }
 
-function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
+function isVerifiedTokenContract(contractId, targetNetwork, allowedContracts) {
+  if (!contractId) return false;
+  return Boolean(KNOWN_SAC[targetNetwork]?.[contractId]) || allowedContracts.includes(contractId);
+}
+
+function decodeDiagnosticEvents(rawEvents, officialUsdcSac, targetNetwork, allowedContracts = []) {
   const transfers = [];
   const approvals = [];
+  const unverifiedEvents = [];
   const decodedEvents = [];
+  let decodeFailures = 0;
 
   for (const b64 of rawEvents ?? []) {
     try {
@@ -71,7 +91,7 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
         const to = String(topics[2]);
         const amount = extractAmountBigInt(data);
         if (amount !== null) {
-          const asset = normalizeAssetLabel(topics[3], contractId, officialUsdcSac);
+          const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
           transfers.push({
             kind: "transfer",
             contractId,
@@ -87,7 +107,7 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
         const to = String(topics[2]);
         const amount = extractAmountBigInt(data);
         if (amount !== null) {
-          const asset = normalizeAssetLabel(topics[3], contractId, officialUsdcSac);
+          const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
           transfers.push({
             kind: "mint",
             contractId,
@@ -103,7 +123,7 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
         const from = String(topics[1]);
         const amount = extractAmountBigInt(data);
         if (amount !== null) {
-          const asset = normalizeAssetLabel(topics[2], contractId, officialUsdcSac);
+          const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
           transfers.push({
             kind: "burn",
             contractId,
@@ -119,7 +139,7 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
         const from = String(topics[2]);
         const amount = extractAmountBigInt(data);
         if (amount !== null) {
-          const asset = normalizeAssetLabel(topics[3], contractId, officialUsdcSac);
+          const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
           transfers.push({
             kind: "clawback",
             contractId,
@@ -137,7 +157,7 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
         const amount = extractAmountBigInt(data[0]);
         const liveUntilLedger = data[1] !== undefined ? Number(data[1]) : null;
         if (amount !== null) {
-          const asset = normalizeAssetLabel(topics[3], contractId, officialUsdcSac);
+          const asset = normalizeAssetLabel(contractId, targetNetwork, officialUsdcSac);
           approvals.push({
             contractId,
             isOfficialUsdcSac: contractId === officialUsdcSac,
@@ -151,11 +171,21 @@ function decodeDiagnosticEvents(rawEvents, officialUsdcSac) {
         }
       }
     } catch {
-      // Skip non-decodable custom diagnostic events cleanly.
+      decodeFailures += 1;
     }
   }
 
-  return { decodedEvents, transfers, approvals };
+  const verifiedTransfers = [];
+  for (const tr of transfers) {
+    if (isVerifiedTokenContract(tr.contractId, targetNetwork, allowedContracts)) verifiedTransfers.push(tr);
+    else unverifiedEvents.push(tr);
+  }
+  const verifiedApprovals = [];
+  for (const appr of approvals) {
+    if (isVerifiedTokenContract(appr.contractId, targetNetwork, allowedContracts)) verifiedApprovals.push(appr);
+    else unverifiedEvents.push({ kind: "approve", ...appr });
+  }
+  return { decodedEvents, transfers: verifiedTransfers, approvals: verifiedApprovals, unverifiedEvents, decodeFailures };
 }
 
 export function hasSorobanOperation(operations) {
@@ -167,6 +197,7 @@ export async function simulateSorobanXdr({
   targetNetwork,
   operations,
   officialUsdcSac,
+  allowedContracts = [],
   rpcUrl,
   fetchImpl = globalThis.fetch,
   requireLive = false,
@@ -183,10 +214,15 @@ export async function simulateSorobanXdr({
       eventsCount: 0,
       transfers: [],
       approvals: [],
+      unverifiedEvents: [],
+      decodeFailures: 0,
     };
   }
 
-  const endpoint = rpcUrl ?? process.env.SOROBAN_RPC_URL ?? SOROBAN_RPC_URLS[targetNetwork];
+  const envOverride = targetNetwork === "stellar:pubnet"
+    ? process.env.SOROBAN_RPC_URL_PUBNET
+    : process.env.SOROBAN_RPC_URL_TESTNET ?? process.env.SOROBAN_RPC_URL;
+  const endpoint = rpcUrl ?? envOverride ?? SOROBAN_RPC_URLS[targetNetwork];
   try {
     const response = await fetchImpl(endpoint, {
       method: "POST",
@@ -203,17 +239,22 @@ export async function simulateSorobanXdr({
     if (!response.ok) {
       const msg = `Soroban RPC returned HTTP ${response.status}`;
       if (requireLive) throw new SimulationUnavailableError(msg);
-      return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], eventsCount: 0 };
+      return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], unverifiedEvents: [], decodeFailures: 0, eventsCount: 0 };
     }
 
     const payload = await response.json();
     if (payload.error) {
       const msg = String(payload.error.message ?? "Soroban RPC JSON-RPC error").slice(0, 240);
       if (requireLive) throw new SimulationUnavailableError(msg);
-      return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], eventsCount: 0 };
+      return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], unverifiedEvents: [], decodeFailures: 0, eventsCount: 0 };
     }
 
-    const result = payload.result ?? {};
+    if (!payload || typeof payload !== "object" || !payload.result || typeof payload.result !== "object") {
+      const msg = "Soroban RPC returned a malformed response";
+      if (requireLive) throw new SimulationUnavailableError(msg);
+      return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], unverifiedEvents: [], decodeFailures: 0, eventsCount: 0 };
+    }
+    const result = payload.result;
     const latestLedger = Number.isInteger(result.latestLedger) ? result.latestLedger : null;
     const minFee = result.minResourceFee !== undefined ? Number(result.minResourceFee) : null;
     const restoreRequired = Boolean(result.restorePreamble);
@@ -230,10 +271,14 @@ export async function simulateSorobanXdr({
         eventsCount: (result.events ?? []).length,
         transfers: [],
         approvals: [],
+        unverifiedEvents: [],
+        decodeFailures: 0,
+        stateChangesCount: Array.isArray(result.stateChanges) ? result.stateChanges.length : 0,
+        authEntriesReturned: Array.isArray(result.auth) ? result.auth.length : 0,
       };
     }
 
-    const { decodedEvents, transfers, approvals } = decodeDiagnosticEvents(result.events, officialUsdcSac);
+    const { decodedEvents, transfers, approvals, unverifiedEvents, decodeFailures } = decodeDiagnosticEvents(result.events, officialUsdcSac, targetNetwork, allowedContracts);
 
     return {
       status: "simulated",
@@ -246,11 +291,15 @@ export async function simulateSorobanXdr({
       eventsCount: decodedEvents.length,
       transfers,
       approvals,
+      unverifiedEvents,
+      decodeFailures,
+      stateChangesCount: Array.isArray(result.stateChanges) ? result.stateChanges.length : 0,
+      authEntriesReturned: Array.isArray(result.auth) ? result.auth.length : 0,
     };
   } catch (err) {
     if (err instanceof SimulationUnavailableError) throw err;
     const msg = String(err?.message ?? err).slice(0, 200);
     if (requireLive) throw new SimulationUnavailableError(`Soroban RPC unreachable: ${msg}`);
-    return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], eventsCount: 0 };
+    return { status: "unavailable", rpcUrl: endpoint, error: msg, transfers: [], approvals: [], unverifiedEvents: [], decodeFailures: 0, eventsCount: 0 };
   }
 }

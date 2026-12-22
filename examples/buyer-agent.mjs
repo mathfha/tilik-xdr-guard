@@ -21,6 +21,36 @@ import { ExactStellarScheme, createEd25519Signer } from "@x402/stellar";
 const BASE_URL = (process.env.TILIK_URL ?? "http://127.0.0.1:4413").replace(/\/$/, "");
 const DRY_RUN = process.argv.includes("--dry-run") || !process.env.STELLAR_PRIVATE_KEY;
 
+// Pinned payment expectations. The discovery card and the 402 challenge come from
+// the server, so they are never trusted on their own: a compromised or spoofed
+// seller must not be able to make this agent pay more, or pay someone else.
+// Override TILIK_PAY_TO only when running your own seller with a different address.
+export const EXPECTED = {
+  network: process.env.TILIK_NETWORK ?? "stellar:testnet",
+  maxAmountBaseUnits: 100_000n, // $0.01 USDC, never more
+  assetByNetwork: {
+    "stellar:testnet": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "stellar:pubnet": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+  },
+  payTo: process.env.TILIK_PAY_TO ?? "GD22JNF74I5CBUHMIBGCBPEXT7F2PBBOGO2TBXIKRECONCX23ZIOXLSI",
+  endpointPath: "/audit-xdr",
+};
+
+export function validatePaymentRequirements(requirements, expected = EXPECTED) {
+  const problems = [];
+  if (!requirements || typeof requirements !== "object") return ["missing payment requirements"];
+  if (requirements.network !== expected.network) problems.push(`network ${requirements.network} != ${expected.network}`);
+  if (requirements.asset !== expected.assetByNetwork[expected.network]) problems.push(`asset ${requirements.asset} is not the pinned USDC SAC`);
+  if (requirements.payTo !== expected.payTo) problems.push(`payTo ${requirements.payTo} != pinned ${expected.payTo}`);
+  let amount;
+  try { amount = BigInt(requirements.amount); } catch { amount = null; }
+  if (amount === null || amount <= 0n || amount > expected.maxAmountBaseUnits) {
+    problems.push(`amount ${requirements.amount} exceeds pinned maximum ${expected.maxAmountBaseUnits}`);
+  }
+  if (requirements.scheme !== "exact") problems.push(`scheme ${requirements.scheme} != exact`);
+  return problems;
+}
+
 const SAMPLE_SRC = "GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ";
 const SAMPLE_DST = "GBDEVU63Y6NTHJQQZIKVTC23NWLQVP3WJ2RI2OTSJTNYOIGICST6DUXR";
 
@@ -61,6 +91,10 @@ async function callWithX402(url, payload, scheme) {
   const required = decodePaymentRequiredHeader(first.headers.get("payment-required"));
   const [requirements] = required.accepts;
   console.log(`  402 Payment Required -> ${requirements.amount} base units (${requirements.network}) to ${requirements.payTo}`);
+  const problems = validatePaymentRequirements(requirements);
+  if (problems.length > 0) {
+    throw new Error(`refusing to sign x402 payment: ${problems.join("; ")}`);
+  }
 
   if (!scheme) {
     return { status: 402, data: { dryRun: true, paymentRequired: requirements } };
@@ -85,16 +119,19 @@ async function callWithX402(url, payload, scheme) {
 async function main() {
   const card = await fetch(`${BASE_URL}/`).then((r) => r.json());
   console.log(`Discovered ${card.name} (${card.endpoint}, ${card.price} on ${card.network})`);
+  if (card.network !== EXPECTED.network) {
+    throw new Error(`discovery card network ${card.network} != pinned ${EXPECTED.network}; refusing to continue`);
+  }
 
   let scheme = null;
   if (!DRY_RUN) {
-    const signer = createEd25519Signer(process.env.STELLAR_PRIVATE_KEY, card.network);
+    const signer = createEd25519Signer(process.env.STELLAR_PRIVATE_KEY, EXPECTED.network);
     scheme = new ExactStellarScheme(signer);
   } else {
     console.log("Running in --dry-run mode (set STELLAR_PRIVATE_KEY to pay $0.01 testnet USDC).");
   }
 
-  const auditUrl = `${BASE_URL}${card.endpoint.replace(/^POST\s+/, "")}`;
+  const auditUrl = `${BASE_URL}${EXPECTED.endpointPath}`;
   for (const candidate of buildCandidateTransactions()) {
     console.log(`\nChecking: ${candidate.name}`);
     const { status, data } = await callWithX402(auditUrl, candidate.payload, scheme);
@@ -108,7 +145,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("buyer-agent failed:", err.message);
-  process.exit(1);
-});
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((err) => {
+    console.error("buyer-agent failed:", err.message);
+    process.exit(1);
+  });
+}

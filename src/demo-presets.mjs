@@ -15,7 +15,8 @@ import { HORIZON_URLS } from "./horizon-intel.mjs";
 const DEMO_PAYER = "GAGIJMTJ2PNUSF3QT36YK5ZQQNBQGLFWX64TVANV5DL66OSBP5JYAZAZ";
 const DEMO_RECEIVER = "GD22JNF74I5CBUHMIBGCBPEXT7F2PBBOGO2TBXIKRECONCX23ZIOXLSI";
 const DEMO_UNFUNDED = "GAS7AKMETZIFYFFYKG25BOMIGINRCVHHS6HE7VWEBLDTLEIKUQAUMZ4P";
-const FAKE_TOKEN_CONTRACT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+// Native XLM SAC on testnet: a real SAC, but not the official USDC SAC, so policy must block it as unverified USDC.
+const NON_USDC_TOKEN_CONTRACT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 
 export const DEMO_PRESETS = [
   {
@@ -32,9 +33,9 @@ export const DEMO_PRESETS = [
   },
   {
     id: "fake-token-policy",
-    title: "Spoofed Token + Wrong Recipient Trap",
+    title: "Non-USDC Token + Wrong Recipient Trap",
     tag: "BLOCKED",
-    summary: "Non-official token contract + unexpected payTo address + unfunded recipient caught by firewall.",
+    summary: "Non-USDC token contract (native XLM SAC) + unexpected payTo address + unfunded recipient caught by firewall.",
   },
   {
     id: "account-merge-trap",
@@ -68,7 +69,7 @@ function buildSacTransfer({ source, sequence, contractId, to, amountBaseUnits })
     nativeToScVal(BigInt(amountBaseUnits), { type: "i128" }),
   );
   return new TransactionBuilder(new Account(source, sequence), {
-    fee: "1000",
+    fee: "100000",
     networkPassphrase: Networks.TESTNET,
     timebounds: { minTime: 0, maxTime: Math.floor(Date.now() / 1000) + 300 },
   })
@@ -127,7 +128,7 @@ export async function buildDemoPresetPayload(presetId, { fetchImpl = globalThis.
       xdr: buildSacTransfer({
         source: DEMO_PAYER,
         sequence,
-        contractId: FAKE_TOKEN_CONTRACT,
+        contractId: NON_USDC_TOKEN_CONTRACT,
         to: DEMO_UNFUNDED,
         amountBaseUnits: 250_000_000, // 25 tokens
       }),

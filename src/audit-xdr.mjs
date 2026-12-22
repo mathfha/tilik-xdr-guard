@@ -2,7 +2,9 @@
 // Combines local XDR/policy auditing with live Soroban RPC simulation (balance diffs, revert detection,
 // hidden contract transfer detection) and live Horizon counterparty intelligence.
 import {
+  Address,
   FeeBumpTransaction,
+  MuxedAccount,
   Networks,
   StrKey,
   Transaction,
@@ -12,7 +14,7 @@ import {
 import { SimulationUnavailableError, simulateSorobanXdr } from "./simulate-soroban.mjs";
 import { inspectCounterparties } from "./horizon-intel.mjs";
 
-const MAX_XDR_LENGTH = 12_000;
+const MAX_XDR_LENGTH = 24_000;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 const HIGH_TOTAL_FEE_STROOPS = 10_000_000; // 1 XLM
 const HIGH_OP_FEE_STROOPS = 1_000_000; // 0.1 XLM
@@ -34,11 +36,47 @@ const NETWORK_PASSPHRASES = {
   "stellar:pubnet": Networks.PUBLIC,
 };
 
+export const KNOWN_OPERATION_TYPES = new Set([
+  "createAccount", "payment", "pathPaymentStrictReceive", "manageSellOffer", "createPassiveSellOffer",
+  "setOptions", "changeTrust", "allowTrust", "accountMerge", "inflation", "manageData", "bumpSequence",
+  "manageBuyOffer", "pathPaymentStrictSend", "createClaimableBalance", "claimClaimableBalance",
+  "beginSponsoringFutureReserves", "endSponsoringFutureReserves", "revokeSponsorship",
+  "clawback", "clawbackClaimableBalance", "setTrustLineFlags", "liquidityPoolDeposit",
+  "liquidityPoolWithdraw", "invokeHostFunction", "extendFootprintTtl", "restoreFootprint",
+]);
+// SDK operation type names for sponsorship revocation variants.
+for (const t of [
+  "revokeAccountSponsorship", "revokeTrustlineSponsorship", "revokeOfferSponsorship",
+  "revokeDataSponsorship", "revokeClaimableBalanceSponsorship", "revokeLiquidityPoolSponsorship",
+  "revokeSignerSponsorship",
+]) KNOWN_OPERATION_TYPES.add(t);
+
+const POLICY_FIELDS = new Set([
+  "expectedPayTo", "maxAmountUsdc", "maxFeeXlm", "allowedDestinations",
+  "allowedContracts", "forbidOps", "requireMaxTimeSeconds",
+]);
+const REQUEST_FIELDS = new Set(["xdr", "targetNetwork", "simulate", "requireLiveSimulation", "policy"]);
+
+export function normalizeStellarAddress(value) {
+  if (typeof value !== "string") return value;
+  if (StrKey.isValidMed25519PublicKey(value)) {
+    try {
+      return MuxedAccount.fromAddress(value, "0").baseAccount().accountId();
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 export class InvalidXdrError extends Error {}
 export { SimulationUnavailableError };
 
 function isValidStellarAddress(value) {
-  return typeof value === "string" && (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidContract(value));
+  return (
+    typeof value === "string" &&
+    (StrKey.isValidEd25519PublicKey(value) || StrKey.isValidMed25519PublicKey(value) || StrKey.isValidContract(value))
+  );
 }
 
 function normalizeTargetNetwork(raw, defaultNetwork) {
@@ -57,13 +95,18 @@ function validatePolicy(rawPolicy) {
   if (typeof rawPolicy !== "object" || Array.isArray(rawPolicy)) {
     throw new InvalidXdrError("policy must be a JSON object");
   }
+  for (const key of Object.keys(rawPolicy)) {
+    if (!POLICY_FIELDS.has(key)) {
+      throw new InvalidXdrError(`policy.${key} is not a recognized policy field`);
+    }
+  }
   const policy = {};
 
   if (rawPolicy.expectedPayTo !== undefined) {
     if (!isValidStellarAddress(rawPolicy.expectedPayTo)) {
       throw new InvalidXdrError("policy.expectedPayTo must be a valid Stellar public (G...) or contract (C...) address");
     }
-    policy.expectedPayTo = rawPolicy.expectedPayTo;
+    policy.expectedPayTo = normalizeStellarAddress(rawPolicy.expectedPayTo);
   }
 
   if (rawPolicy.maxAmountUsdc !== undefined) {
@@ -84,7 +127,7 @@ function validatePolicy(rawPolicy) {
     if (!Array.isArray(rawPolicy.allowedDestinations) || !rawPolicy.allowedDestinations.every(isValidStellarAddress)) {
       throw new InvalidXdrError("policy.allowedDestinations must be an array of valid Stellar addresses (G... or C...)");
     }
-    policy.allowedDestinations = [...new Set(rawPolicy.allowedDestinations)];
+    policy.allowedDestinations = [...new Set(rawPolicy.allowedDestinations.map(normalizeStellarAddress))];
   }
 
   if (rawPolicy.allowedContracts !== undefined) {
@@ -101,7 +144,13 @@ function validatePolicy(rawPolicy) {
     if (!Array.isArray(rawPolicy.forbidOps) || !rawPolicy.forbidOps.every((op) => typeof op === "string" && op.trim() !== "")) {
       throw new InvalidXdrError("policy.forbidOps must be an array of non-empty operation type strings");
     }
-    policy.forbidOps = [...new Set(rawPolicy.forbidOps.map((op) => op.trim()))];
+    const forbidOps = [...new Set(rawPolicy.forbidOps.map((op) => op.trim()))];
+    for (const op of forbidOps) {
+      if (!KNOWN_OPERATION_TYPES.has(op)) {
+        throw new InvalidXdrError(`policy.forbidOps contains unknown operation type "${op}"`);
+      }
+    }
+    policy.forbidOps = forbidOps;
   }
 
   if (rawPolicy.requireMaxTimeSeconds !== undefined) {
@@ -150,11 +199,107 @@ function formatMemo(memo) {
   return { type: memo.type, value: raw === undefined ? null : String(raw) };
 }
 
+function nativeArgSummary(value) {
+  if (typeof value === "bigint") return value.toString();
+  if (Array.isArray(value)) return value.map(nativeArgSummary);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).slice(0, 12).map(([k, v]) => [k, nativeArgSummary(v)]));
+  }
+  return value;
+}
+
+function decodeInvocation(invocation, targetNetwork, depth = 0) {
+  if (!invocation || depth > 8) return { type: "unknown", subInvocations: [] };
+  try {
+    const fn = invocation.function();
+    const arm = fn.switch().name;
+    const subInvocations = (invocation.subInvocations?.() ?? []).map((sub) => decodeInvocation(sub, targetNetwork, depth + 1));
+    if (arm === "sorobanAuthorizedFunctionTypeContractFn") {
+      const invoke = fn.contractFn();
+      const contractId = Address.fromScAddress(invoke.contractAddress()).toString();
+      const functionName = invoke.functionName().toString("utf8");
+      let args = [];
+      try {
+        args = invoke.args().map((arg) => nativeArgSummary(scValToNative(arg)));
+      } catch {
+        args = ["<undecodable>"];
+      }
+      const decoded = { type: "contract", contractId, functionName, args, subInvocations };
+      if ((functionName === "transfer" || functionName === "approve") && args.length >= 3) {
+        const amount = (() => { try { return BigInt(args[2]); } catch { return null; } })();
+        if (amount !== null) {
+          decoded.tokenMovement = {
+            kind: functionName,
+            contractId,
+            isOfficialUsdcSac: contractId === USDC_SAC[targetNetwork],
+            from: String(args[0]),
+            to: String(args[1]),
+            amountBaseUnits: amount.toString(),
+            amountUsdc: baseUnitsToDecimal(amount),
+          };
+        }
+      }
+      return decoded;
+    }
+    if (arm === "sorobanAuthorizedFunctionTypeCreateContractHostFn" || arm.includes("CreateContract")) {
+      return { type: "createContract", subInvocations };
+    }
+    return { type: arm, subInvocations };
+  } catch {
+    return { type: "unknown", subInvocations: [] };
+  }
+}
+
+function flattenInvocations(invocation, out = []) {
+  if (!invocation) return out;
+  out.push(invocation);
+  for (const sub of invocation.subInvocations ?? []) flattenInvocations(sub, out);
+  return out;
+}
+
+function invocationKey(invocation) {
+  if (!invocation || invocation.type !== "contract") return invocation?.type ?? "unknown";
+  return `${invocation.contractId}|${invocation.functionName}|${JSON.stringify(invocation.args)}`;
+}
+
+function decodeAuthEntries(op, targetNetwork) {
+  const entries = Array.isArray(op.auth) ? op.auth : [];
+  return entries.map((entry) => {
+    try {
+      const cred = entry.credentials();
+      const credentialType = cred.switch().name;
+      let address = null;
+      let nonce = null;
+      let signatureExpirationLedger = null;
+      const addrCred =
+        credentialType === "sorobanCredentialsAddress" ? cred.address()
+        : credentialType === "sorobanCredentialsAddressV2" ? cred.addressV2()
+        : credentialType === "sorobanCredentialsAddressWithDelegates" ? cred.addressWithDelegates()?.addressCredentials?.()
+        : null;
+      if (addrCred) {
+        address = Address.fromScAddress(addrCred.address()).toString();
+        nonce = addrCred.nonce().toString();
+        signatureExpirationLedger = addrCred.signatureExpirationLedger();
+      }
+      return {
+        credentialType,
+        address,
+        nonce,
+        signatureExpirationLedger,
+        invocation: decodeInvocation(entry.rootInvocation(), targetNetwork),
+      };
+    } catch {
+      return { credentialType: "unknown", address: null, nonce: null, signatureExpirationLedger: null, invocation: { type: "unknown", subInvocations: [] } };
+    }
+  });
+}
+
 function extractHostFunctionInfo(op, targetNetwork) {
+  const authEntries = decodeAuthEntries(op, targetNetwork);
   try {
     const fn = op.func;
     const arm = typeof fn?.switch === "function" ? fn.switch().name : "unknown";
-    const info = { hostFunctionType: arm, authEntriesCount: Array.isArray(op.auth) ? op.auth.length : 0 };
+    const info = { hostFunctionType: arm, authEntriesCount: authEntries.length, authEntries };
 
     if (arm === "hostFunctionTypeInvokeContract") {
       const invoke = fn.invokeContract();
@@ -163,6 +308,18 @@ function extractHostFunctionInfo(op, targetNetwork) {
         info.contractId = StrKey.encodeContract(addr.contractId());
       }
       info.functionName = invoke.functionName().toString("utf8");
+      try {
+        info.args = invoke.args().map((arg) => nativeArgSummary(scValToNative(arg)));
+      } catch {
+        info.args = ["<undecodable>"];
+      }
+      info.invocation = {
+        type: "contract",
+        contractId: info.contractId ?? null,
+        functionName: info.functionName,
+        args: info.args,
+        subInvocations: [],
+      };
 
       const args = invoke.args();
       if (info.functionName === "transfer" && args.length === 3) {
@@ -173,8 +330,8 @@ function extractHostFunctionInfo(op, targetNetwork) {
             info.tokenTransfer = {
               contractId: info.contractId ?? null,
               isOfficialUsdcSac: info.contractId === USDC_SAC[targetNetwork],
-              from,
-              to,
+              from: normalizeStellarAddress(from),
+              to: normalizeStellarAddress(to),
               amountBaseUnits: amountBigInt.toString(),
               amountUsdc: baseUnitsToDecimal(amountBigInt),
             };
@@ -186,110 +343,104 @@ function extractHostFunctionInfo(op, targetNetwork) {
     }
     return info;
   } catch {
-    return { hostFunctionType: "unknown", authEntriesCount: Array.isArray(op.auth) ? op.auth.length : 0 };
+    return { hostFunctionType: "unknown", authEntriesCount: authEntries.length, authEntries };
   }
+}
+
+function claimantDestination(claimant) {
+  return claimant?.destination ?? claimant?._destination ?? null;
 }
 
 function summarizeOperation(op, index, txSource, targetNetwork) {
   const source = op.source ?? txSource;
+  const base = { index, type: op.type, source, sourceAccount: normalizeStellarAddress(source) };
   switch (op.type) {
     case "payment": {
       const asset = formatAsset(op.asset);
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Send ${op.amount} ${asset} to ${op.destination}`,
-        details: { destination: op.destination, asset, amount: op.amount },
-      };
+      return { ...base, summary: `Send ${op.amount} ${asset} to ${op.destination}`,
+        details: { destination: normalizeStellarAddress(op.destination), destinationRaw: op.destination, asset, amount: op.amount } };
     }
     case "pathPaymentStrictSend":
     case "pathPaymentStrictReceive": {
       const sendAsset = formatAsset(op.sendAsset);
       const destAsset = formatAsset(op.destAsset);
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Path payment ${sendAsset} -> ${destAsset} to ${op.destination}`,
-        details: {
-          destination: op.destination,
-          sendAsset,
-          destAsset,
-          sendAmount: op.sendAmount ?? op.sendMax,
-          destAmount: op.destAmount ?? op.destMin,
-        },
-      };
+      const sendAmount = op.sendAmount ?? op.sendMax;
+      const destAmount = op.destAmount ?? op.destMin;
+      return { ...base, summary: `Path payment ${sendAmount} ${sendAsset} -> ${destAmount} ${destAsset} to ${op.destination}`,
+        details: { destination: normalizeStellarAddress(op.destination), destinationRaw: op.destination, sendAsset, destAsset, sendAmount, sendMax: op.sendMax ?? op.sendAmount, destAmount, destMin: op.destMin ?? op.destAmount, pathLength: Array.isArray(op.path) ? op.path.length : 0 } };
     }
     case "createAccount":
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Create account ${op.destination} with ${op.startingBalance} XLM`,
-        details: { destination: op.destination, startingBalance: op.startingBalance },
-      };
+      return { ...base, summary: `Create account ${op.destination} with ${op.startingBalance} XLM`,
+        details: { destination: normalizeStellarAddress(op.destination), destinationRaw: op.destination, startingBalance: op.startingBalance } };
     case "changeTrust": {
       const asset = formatAsset(op.line);
       const limit = op.limit ?? MAX_TRUSTLINE_LIMIT;
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Set trustline ${asset} (limit ${limit})`,
-        details: { asset, limit },
-      };
+      return { ...base, summary: `Set trustline ${asset} (limit ${limit})`, details: { asset, limit } };
     }
     case "accountMerge":
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Merge and delete account into ${op.destination}`,
-        details: { destination: op.destination },
-      };
+      return { ...base, summary: `Merge and delete account into ${op.destination}`,
+        details: { destination: normalizeStellarAddress(op.destination), destinationRaw: op.destination } };
     case "setOptions":
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: "Modify account options, thresholds, flags, or signers",
+      return { ...base, summary: "Modify account options, thresholds, flags, or signers",
         details: {
-          masterWeight: op.masterWeight ?? null,
-          lowThreshold: op.lowThreshold ?? null,
-          medThreshold: op.medThreshold ?? null,
-          highThreshold: op.highThreshold ?? null,
-          homeDomain: op.homeDomain ?? null,
-          setFlags: op.setFlags ?? null,
-          clearFlags: op.clearFlags ?? null,
-          hasSignerChange: op.signer !== undefined,
-          signerWeight: op.signer?.weight ?? null,
-        },
-      };
+          masterWeight: op.masterWeight ?? null, lowThreshold: op.lowThreshold ?? null,
+          medThreshold: op.medThreshold ?? null, highThreshold: op.highThreshold ?? null,
+          homeDomain: op.homeDomain ?? null, inflationDest: op.inflationDest ?? null,
+          setFlags: op.setFlags ?? null, clearFlags: op.clearFlags ?? null,
+          hasSignerChange: op.signer !== undefined, signerWeight: op.signer?.weight ?? null,
+          signerKey: op.signer?.ed25519PublicKey ?? op.signer?.key ?? null,
+        } };
     case "clawback":
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Clawback ${op.amount} ${formatAsset(op.asset)} from ${op.from}`,
-        details: { from: op.from, asset: formatAsset(op.asset), amount: op.amount },
-      };
+      return { ...base, summary: `Clawback ${op.amount} ${formatAsset(op.asset)} from ${op.from}`,
+        details: { from: normalizeStellarAddress(op.from), asset: formatAsset(op.asset), amount: op.amount, issuer: op.asset?.issuer ?? null } };
     case "clawbackClaimableBalance":
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Clawback claimable balance ${op.balanceId}`,
-        details: { balanceId: op.balanceId },
-      };
+      return { ...base, summary: `Clawback claimable balance ${op.balanceId}`, details: { balanceId: op.balanceId } };
     case "setTrustLineFlags":
-      return {
-        index,
-        type: op.type,
-        source,
-        summary: `Update trustline flags for ${op.trustor} on ${formatAsset(op.asset)}`,
-        details: { trustor: op.trustor, asset: formatAsset(op.asset), flags: op.flags ?? {} },
-      };
+      return { ...base, summary: `Update trustline flags for ${op.trustor} on ${formatAsset(op.asset)}`,
+        details: { trustor: normalizeStellarAddress(op.trustor), asset: formatAsset(op.asset), flags: op.flags ?? {} } };
+    case "createClaimableBalance": {
+      const asset = formatAsset(op.asset);
+      const claimants = (op.claimants ?? []).map(claimantDestination).filter(Boolean);
+      return { ...base, summary: `Create claimable balance ${op.amount} ${asset} for ${claimants.join(", ")}`,
+        details: { asset, amount: op.amount, claimants: claimants.map(normalizeStellarAddress), destination: claimants[0] ? normalizeStellarAddress(claimants[0]) : null } };
+    }
+    case "claimClaimableBalance":
+      return { ...base, summary: `Claim claimable balance ${op.balanceId}`, details: { balanceId: op.balanceId } };
+    case "manageSellOffer":
+    case "createPassiveSellOffer": {
+      const selling = formatAsset(op.selling); const buying = formatAsset(op.buying);
+      return { ...base, summary: `Offer to sell ${op.amount} ${selling} for ${buying} at ${op.price}`,
+        details: { selling, buying, amount: op.amount, price: String(op.price), offerId: op.offerId ?? null } };
+    }
+    case "manageBuyOffer": {
+      const selling = formatAsset(op.selling); const buying = formatAsset(op.buying);
+      return { ...base, summary: `Offer to buy ${op.buyAmount} ${buying} with ${selling} at ${op.price}`,
+        details: { selling, buying, buyAmount: op.buyAmount, price: String(op.price), offerId: op.offerId ?? null } };
+    }
+    case "liquidityPoolDeposit":
+      return { ...base, summary: `Deposit up to ${op.maxAmountA} / ${op.maxAmountB} into liquidity pool ${op.liquidityPoolId}`,
+        details: { liquidityPoolId: op.liquidityPoolId, maxAmountA: op.maxAmountA, maxAmountB: op.maxAmountB, minPrice: String(op.minPrice), maxPrice: String(op.maxPrice) } };
+    case "liquidityPoolWithdraw":
+      return { ...base, summary: `Withdraw ${op.amount} pool shares from liquidity pool ${op.liquidityPoolId}`,
+        details: { liquidityPoolId: op.liquidityPoolId, amount: op.amount, minAmountA: op.minAmountA, minAmountB: op.minAmountB } };
+    case "allowTrust":
+      return { ...base, summary: `${op.authorize ? "Authorize" : "Deauthorize"} trustline of ${op.trustor} for ${op.assetCode}`,
+        details: { trustor: normalizeStellarAddress(op.trustor), assetCode: op.assetCode, authorize: op.authorize } };
+    case "bumpSequence":
+      return { ...base, summary: `Bump sequence to ${op.bumpTo}`, details: { bumpTo: String(op.bumpTo) } };
+    case "manageData":
+      return { ...base, summary: `Manage data entry "${op.name}"`, details: { name: op.name, hasValue: op.value !== null && op.value !== undefined } };
+    case "beginSponsoringFutureReserves":
+      return { ...base, summary: `Begin sponsoring future reserves for ${op.sponsoredId}`,
+        details: { sponsoredId: normalizeStellarAddress(op.sponsoredId), destination: normalizeStellarAddress(op.sponsoredId) } };
+    case "endSponsoringFutureReserves":
+      return { ...base, summary: "End sponsoring future reserves", details: {} };
+    case "inflation":
+      return { ...base, summary: "Run inflation operation", details: {} };
+    case "extendFootprintTtl":
+      return { ...base, summary: `Extend Soroban footprint TTL by ${op.extendTo ?? "unknown"} ledgers`, details: { extendTo: op.extendTo ?? null } };
+    case "restoreFootprint":
+      return { ...base, summary: "Restore archived Soroban footprint", details: {} };
     case "invokeHostFunction": {
       const details = extractHostFunctionInfo(op, targetNetwork);
       const tt = details.tokenTransfer;
@@ -298,10 +449,15 @@ function summarizeOperation(op, index, txSource, targetNetwork) {
         : details.contractId
           ? `Invoke Soroban ${details.functionName ?? "fn"} on ${details.contractId}`
           : `Invoke Soroban host function (${details.hostFunctionType})`;
-      return { index, type: op.type, source, summary: label, details };
+      return { ...base, summary: label, details };
     }
-    default:
-      return { index, type: op.type, source, summary: `Execute ${op.type}`, details: {} };
+    default: {
+      if (op.type.startsWith("revoke") && op.type.endsWith("Sponsorship")) {
+        const target = op.account ?? op.trustor ?? op.seller ?? op.dataAccount ?? op.claimant ?? null;
+        return { ...base, summary: `Revoke sponsorship (${op.type})`, details: { target: target ? normalizeStellarAddress(target) : null } };
+      }
+      return { ...base, summary: `Execute ${op.type}`, details: {}, unmodeled: !KNOWN_OPERATION_TYPES.has(op.type) };
+    }
   }
 }
 
@@ -317,33 +473,119 @@ function evaluateTimeBounds(timeBounds, nowSeconds) {
   return { minTime, maxTime, isUnbounded, isExpired };
 }
 
-function decimalStringToBaseUnits(amountStr) {
+export function decimalStringToBaseUnits(amountStr) {
   const str = String(amountStr ?? "0").trim();
-  const [wholePart = "0", fracPart = ""] = str.split(".");
+  const negative = str.startsWith("-");
+  const unsigned = negative || str.startsWith("+") ? str.slice(1) : str;
+  const [wholePart = "0", fracPart = ""] = unsigned.split(".");
   const padded = (fracPart + "0000000").slice(0, 7);
-  return BigInt(wholePart) * 10_000_000n + BigInt(padded);
+  const units = BigInt(wholePart || "0") * 10_000_000n + BigInt(padded || "0");
+  return negative ? -units : units;
 }
 
-function computeBalanceChanges({ innerTx, operations, simulation, targetNetwork }) {
+function numberToBaseUnits(value) {
+  // Policy caps arrive as JSON numbers; convert via their shortest decimal form, handling exponent notation.
+  const str = String(value);
+  if (!/[eE]/.test(str)) return decimalStringToBaseUnits(str);
+  const [mantissa, expRaw] = str.split(/[eE]/);
+  const exp = Number(expRaw);
+  const negative = mantissa.startsWith("-");
+  const digits = mantissa.replace("-", "").replace(".", "");
+  const fracLen = (mantissa.split(".")[1] ?? "").length;
+  const shift = exp - fracLen + 7;
+  let units;
+  if (shift >= 0) units = BigInt(digits) * 10n ** BigInt(shift);
+  else units = BigInt(digits) / 10n ** BigInt(-shift);
+  return negative ? -units : units;
+}
+
+function isOfficialUsdcAsset(asset, targetNetwork) {
+  return asset?.code === "USDC" && asset?.issuer === USDC_CLASSIC_ISSUER[targetNetwork];
+}
+
+function assetLabel(asset, targetNetwork) {
+  if (asset?.isNative?.()) return "XLM";
+  if (isOfficialUsdcAsset(asset, targetNetwork)) return "USDC";
+  return formatAsset(asset);
+}
+
+export function protectedAccounts({ innerTx, feeSource }) {
+  const set = new Set();
+  const add = (addr) => { if (addr) set.add(normalizeStellarAddress(addr)); };
+  add(innerTx.source);
+  add(feeSource);
+  for (const op of innerTx.operations) add(op.source ?? innerTx.source);
+  return set;
+}
+
+function operationDestinations(op, details) {
+  const out = [];
+  const push = (addr) => { if (addr) out.push(normalizeStellarAddress(addr)); };
+  if (details?.tokenTransfer) push(details.tokenTransfer.to);
+  if (details?.destination) push(details.destination);
+  for (const c of details?.claimants ?? []) push(c);
+  if (op.type === "allowTrust" || op.type === "setTrustLineFlags") push(details?.trustor);
+  if (op.type === "beginSponsoringFutureReserves") push(details?.sponsoredId);
+  return [...new Set(out)];
+}
+
+// USDC outflow in base units that policy caps must count, or null when the amount cannot be modeled.
+function operationUsdcOutflow(op, details, targetNetwork) {
+  const official = (asset) => isOfficialUsdcAsset(asset, targetNetwork);
+  switch (op.type) {
+    case "payment":
+      return official(op.asset) ? decimalStringToBaseUnits(op.amount) : 0n;
+    case "pathPaymentStrictReceive":
+      return official(op.sendAsset) ? decimalStringToBaseUnits(op.sendMax) : 0n;
+    case "pathPaymentStrictSend":
+      return official(op.sendAsset) ? decimalStringToBaseUnits(op.sendAmount) : 0n;
+    case "createClaimableBalance":
+      return official(op.asset) ? decimalStringToBaseUnits(op.amount) : 0n;
+    case "manageSellOffer":
+    case "createPassiveSellOffer":
+      return official(op.selling) ? decimalStringToBaseUnits(op.amount) : 0n;
+    case "manageBuyOffer": {
+      if (!official(op.selling)) return 0n;
+      // Selling amount is bounded by buyAmount * price; round up to whole stroops.
+      const buyUnits = decimalStringToBaseUnits(op.buyAmount);
+      const priceUnits = decimalStringToBaseUnits(String(op.price));
+      return (buyUnits * priceUnits + 9_999_999n) / 10_000_000n;
+    }
+    case "liquidityPoolDeposit":
+    case "liquidityPoolWithdraw":
+      return null; // pool asset composition is not in the envelope
+    case "invokeHostFunction":
+      return null; // handled via tokenTransfer / simulation to avoid double counting
+    default:
+      return 0n;
+  }
+}
+
+function computeBalanceChanges({ innerTx, operations, simulation, targetNetwork, feeStroops, feeSource }) {
   const ledger = new Map();
+  const unreflected = [];
   const addDelta = (address, asset, contractId, deltaBaseUnits, source) => {
     if (!address || deltaBaseUnits === 0n) return;
-    const key = `${address}|${asset}|${contractId ?? ""}`;
-    const existing = ledger.get(key) ?? { address, asset, contractId: contractId ?? null, deltaBaseUnits: 0n, source };
+    const addr = normalizeStellarAddress(address);
+    const key = `${addr}|${asset}|${contractId ?? ""}`;
+    const existing = ledger.get(key) ?? { address: addr, asset, contractId: contractId ?? null, deltaBaseUnits: 0n, source };
     existing.deltaBaseUnits += deltaBaseUnits;
     if (source === "soroban_simulation") existing.source = source;
     ledger.set(key, existing);
   };
 
-  // 1. Authoritative Soroban VM simulated token transfers (catches hidden inner-contract transfers!)
+  // Transaction fee is always paid by the fee source (fee-bump payer when present).
+  addDelta(feeSource ?? innerTx.source, "XLM", null, -BigInt(feeStroops), "fee");
+
   if (simulation?.status === "simulated" && Array.isArray(simulation.transfers)) {
     for (const tr of simulation.transfers) {
       const units = BigInt(tr.amountBaseUnits);
       if (tr.from) addDelta(tr.from, tr.asset, tr.contractId, -units, "soroban_simulation");
       if (tr.to) addDelta(tr.to, tr.asset, tr.contractId, units, "soroban_simulation");
     }
+    if ((simulation.unverifiedEvents ?? []).length > 0) unreflected.push("unverified_contract_events");
+    if ((simulation.decodeFailures ?? 0) > 0) unreflected.push("undecodable_simulation_events");
   } else if (simulation?.status !== "reverted") {
-    // Fallback to static SAC transfer decoding if simulation was skipped or unavailable
     for (const op of operations) {
       const tt = op.details?.tokenTransfer;
       if (!tt) continue;
@@ -352,34 +594,93 @@ function computeBalanceChanges({ innerTx, operations, simulation, targetNetwork 
       addDelta(tt.from, asset, tt.contractId, -units, "xdr_static");
       addDelta(tt.to, asset, tt.contractId, units, "xdr_static");
     }
-  }
-
-  // 2. Classic operations
-  const officialIssuer = USDC_CLASSIC_ISSUER[targetNetwork];
-  for (const op of innerTx.operations) {
-    const src = op.source ?? innerTx.source;
-    if (op.type === "payment") {
-      const units = decimalStringToBaseUnits(op.amount);
-      const asset =
-        op.asset?.isNative?.()
-          ? "XLM"
-          : op.asset?.code === "USDC" && op.asset?.issuer === officialIssuer
-            ? "USDC"
-            : formatAsset(op.asset);
-      addDelta(src, asset, null, -units, "classic_xdr");
-      addDelta(op.destination, asset, null, units, "classic_xdr");
-    } else if (op.type === "createAccount") {
-      const units = decimalStringToBaseUnits(op.startingBalance);
-      addDelta(src, "XLM", null, -units, "classic_xdr");
-      addDelta(op.destination, "XLM", null, units, "classic_xdr");
-    } else if (op.type === "clawback") {
-      const units = decimalStringToBaseUnits(op.amount);
-      const asset = op.asset?.code === "USDC" && op.asset?.issuer === officialIssuer ? "USDC" : formatAsset(op.asset);
-      addDelta(op.from, asset, null, -units, "classic_xdr");
+    if (operations.some((op) => op.type === "invokeHostFunction" && !op.details?.tokenTransfer)) {
+      unreflected.push("soroban_invocation_without_simulation");
     }
   }
 
-  return [...ledger.values()]
+  for (const [index, op] of innerTx.operations.entries()) {
+    const src = normalizeStellarAddress(op.source ?? innerTx.source);
+    const details = operations[index]?.details ?? {};
+    switch (op.type) {
+      case "payment": {
+        const units = decimalStringToBaseUnits(op.amount);
+        const asset = assetLabel(op.asset, targetNetwork);
+        addDelta(src, asset, null, -units, "classic_xdr");
+        addDelta(op.destination, asset, null, units, "classic_xdr");
+        break;
+      }
+      case "pathPaymentStrictSend":
+      case "pathPaymentStrictReceive": {
+        const sendUnits = decimalStringToBaseUnits(op.sendAmount ?? op.sendMax);
+        const destUnits = decimalStringToBaseUnits(op.destAmount ?? op.destMin);
+        addDelta(src, assetLabel(op.sendAsset, targetNetwork), null, -sendUnits, "classic_xdr_worst_case");
+        addDelta(op.destination, assetLabel(op.destAsset, targetNetwork), null, destUnits, "classic_xdr");
+        unreflected.push(`path_payment_actual_send_amount_op_${index}`);
+        break;
+      }
+      case "createAccount": {
+        const units = decimalStringToBaseUnits(op.startingBalance);
+        addDelta(src, "XLM", null, -units, "classic_xdr");
+        addDelta(op.destination, "XLM", null, units, "classic_xdr");
+        break;
+      }
+      case "createClaimableBalance": {
+        const units = decimalStringToBaseUnits(op.amount);
+        const asset = assetLabel(op.asset, targetNetwork);
+        addDelta(src, asset, null, -units, "classic_xdr");
+        for (const claimant of details.claimants ?? []) addDelta(claimant, asset, null, units, "claimable_balance_contingent");
+        unreflected.push(`claimable_balance_predicates_op_${index}`);
+        break;
+      }
+      case "clawback": {
+        const units = decimalStringToBaseUnits(op.amount);
+        const asset = assetLabel(op.asset, targetNetwork);
+        addDelta(op.from, asset, null, -units, "classic_xdr");
+        if (op.asset?.issuer) addDelta(op.asset.issuer, asset, null, units, "classic_xdr");
+        break;
+      }
+      case "manageSellOffer":
+      case "createPassiveSellOffer": {
+        const units = decimalStringToBaseUnits(op.amount);
+        addDelta(src, assetLabel(op.selling, targetNetwork), null, -units, "offer_locked");
+        unreflected.push(`offer_fill_outcome_op_${index}`);
+        break;
+      }
+      case "manageBuyOffer": {
+        const buyUnits = decimalStringToBaseUnits(op.buyAmount);
+        const priceUnits = decimalStringToBaseUnits(String(op.price));
+        const sellUnits = (buyUnits * priceUnits + 9_999_999n) / 10_000_000n;
+        addDelta(src, assetLabel(op.selling, targetNetwork), null, -sellUnits, "offer_locked_worst_case");
+        unreflected.push(`offer_fill_outcome_op_${index}`);
+        break;
+      }
+      case "liquidityPoolDeposit":
+        addDelta(src, "POOL_ASSET_A", null, -decimalStringToBaseUnits(op.maxAmountA), "liquidity_pool_worst_case");
+        addDelta(src, "POOL_ASSET_B", null, -decimalStringToBaseUnits(op.maxAmountB), "liquidity_pool_worst_case");
+        unreflected.push(`liquidity_pool_asset_composition_op_${index}`);
+        break;
+      case "liquidityPoolWithdraw":
+        addDelta(src, "POOL_SHARES", null, -decimalStringToBaseUnits(op.amount), "liquidity_pool");
+        addDelta(src, "POOL_ASSET_A", null, decimalStringToBaseUnits(op.minAmountA), "liquidity_pool_minimum");
+        addDelta(src, "POOL_ASSET_B", null, decimalStringToBaseUnits(op.minAmountB), "liquidity_pool_minimum");
+        unreflected.push(`liquidity_pool_asset_composition_op_${index}`);
+        break;
+      case "accountMerge":
+        unreflected.push(`account_merge_entire_balance_op_${index}`);
+        break;
+      case "claimClaimableBalance":
+        unreflected.push(`claim_claimable_balance_amount_op_${index}`);
+        break;
+      case "clawbackClaimableBalance":
+        unreflected.push(`clawback_claimable_balance_amount_op_${index}`);
+        break;
+      default:
+        break;
+    }
+  }
+
+  const changes = [...ledger.values()]
     .filter((entry) => entry.deltaBaseUnits !== 0n)
     .map((entry) => ({
       address: entry.address,
@@ -389,9 +690,10 @@ function computeBalanceChanges({ innerTx, operations, simulation, targetNetwork 
       direction: entry.deltaBaseUnits < 0n ? "out" : "in",
       source: entry.source,
     }));
+  return { changes, partial: unreflected.length > 0, unreflected: [...new Set(unreflected)] };
 }
 
-function analyzeFindings({ innerTx, operations, feeStroops, timeBounds, memo, simulation, counterparties, targetNetwork }) {
+function analyzeFindings({ innerTx, operations, feeStroops, feeSource, timeBounds, preconditions, memo, simulation, counterparties, counterpartyCheck, targetNetwork, sellerNetwork, policy, nowSeconds }) {
   const findings = [];
   const add = (code, severity, scoreImpact, message, operationIndex = null) => {
     findings.push(
@@ -400,96 +702,201 @@ function analyzeFindings({ innerTx, operations, feeStroops, timeBounds, memo, si
         : { code, severity, scoreImpact, message, operationIndex },
     );
   };
+  const protectedSet = protectedAccounts({ innerTx, feeSource });
 
+  if (sellerNetwork && targetNetwork !== sellerNetwork) {
+    add("NETWORK_CONTEXT_MISMATCH", "medium", 25,
+      `Verdict was computed for ${targetNetwork} while this seller runs on ${sellerNetwork}; it is only valid for ${targetNetwork}.`);
+  }
   if (timeBounds.isUnbounded) {
-    add(
-      "UNBOUNDED_TIMEBOUNDS",
-      "medium",
-      15,
-      "Transaction has no maxTime expiration; a signed envelope could be replayed indefinitely.",
-    );
+    add("UNBOUNDED_TIMEBOUNDS", "medium", 15,
+      "Transaction has no maxTime expiration; a signed envelope could be replayed indefinitely.");
   } else if (timeBounds.isExpired) {
-    add("EXPIRED_TIMEBOUNDS", "high", 25, `Transaction maxTime (${timeBounds.maxTime}) is already in the past.`);
+    add("EXPIRED_TIMEBOUNDS", "high", 60, `Transaction maxTime (${timeBounds.maxTime}) is already in the past.`);
+  }
+  if (Number(timeBounds.minTime) > nowSeconds) {
+    add("NOT_YET_VALID_TIMEBOUNDS", "medium", 25, `Transaction minTime (${timeBounds.minTime}) is in the future.`);
+  }
+  if (preconditions?.extraSigners?.length > 0) {
+    add("EXTRA_SIGNERS_REQUIRED", "high", 35,
+      `Transaction precondition requires extra signer(s): ${preconditions.extraSigners.join(", ")}.`);
+  }
+  if (preconditions?.ledgerBounds) {
+    add("LEDGER_BOUNDS_PRECONDITION", "medium", 20,
+      `Transaction has ledger bounds precondition (${preconditions.ledgerBounds.minLedger}..${preconditions.ledgerBounds.maxLedger}).`);
+  }
+  if (preconditions?.minAccountSequence || preconditions?.minAccountSequenceAge || preconditions?.minAccountSequenceLedgerGap) {
+    add("SEQUENCE_PRECONDITION", "medium", 20, "Transaction has sequence preconditions that must hold at submission.");
   }
 
   const opCount = Math.max(operations.length, 1);
   if (feeStroops > HIGH_TOTAL_FEE_STROOPS || feeStroops / opCount > HIGH_OP_FEE_STROOPS) {
-    add(
-      "HIGH_FEE",
-      "medium",
-      20,
-      `Fee of ${stroopsToXlm(feeStroops)} XLM (${feeStroops} stroops) is unusually high.`,
-    );
+    add("HIGH_FEE", "medium", 20,
+      `Fee of ${stroopsToXlm(feeStroops)} XLM (${feeStroops} stroops) is unusually high.`);
   }
-
   if (operations.length > 3) {
     add("BATCH_TRANSACTION", "low", 5, `Envelope bundles ${operations.length} operations; verify each operation independently.`);
   }
 
   let hasPaymentWithoutMemo = false;
+  const invalidAmount = (index, label, amountStr) => {
+    try {
+      if (decimalStringToBaseUnits(amountStr) <= 0n) {
+        add("INVALID_AMOUNT", "critical", 70, `Operation ${index} (${label}) has a non-positive amount (${amountStr}).`, index);
+        return true;
+      }
+    } catch {
+      add("INVALID_AMOUNT", "critical", 70, `Operation ${index} (${label}) has an unparsable amount (${amountStr}).`, index);
+      return true;
+    }
+    return false;
+  };
 
   for (const [index, op] of innerTx.operations.entries()) {
-    if (op.type === "accountMerge") {
-      add("ACCOUNT_MERGE", "critical", 60, `Operation ${index} merges and deletes the account into ${op.destination}.`, index);
+    const details = operations[index]?.details ?? {};
+    if (!KNOWN_OPERATION_TYPES.has(op.type)) {
+      add("UNMODELED_OPERATION", "critical", 70,
+        `Operation ${index} has type "${op.type}" which Tilik does not model; refusing to call it safe.`, index);
+      continue;
     }
-
-    if (op.type === "setOptions") {
-      if (op.masterWeight === 0) {
-        add("MASTER_WEIGHT_ZERO", "critical", 55, `Operation ${index} sets masterWeight to 0, locking out the primary signing key.`, index);
+    switch (op.type) {
+      case "accountMerge":
+        add("ACCOUNT_MERGE", "critical", 60, `Operation ${index} merges and deletes the account into ${op.destination}.`, index);
+        break;
+      case "setOptions": {
+        if (op.masterWeight === 0) add("MASTER_WEIGHT_ZERO", "critical", 55, `Operation ${index} sets masterWeight to 0, locking out the primary signing key.`, index);
+        if (op.signer !== undefined) add("SIGNER_MODIFIED", "high", 60, `Operation ${index} modifies account signers (weight ${op.signer.weight ?? "unknown"}).`, index);
+        if (op.lowThreshold !== undefined || op.medThreshold !== undefined || op.highThreshold !== undefined)
+          add("THRESHOLD_MODIFIED", "high", 60, `Operation ${index} changes signature thresholds.`, index);
+        if (op.homeDomain !== undefined || op.inflationDest !== undefined || op.setFlags || op.clearFlags)
+          add("ACCOUNT_OPTIONS_MODIFIED", "medium", 20, `Operation ${index} changes home domain, inflation destination, or account flags.`, index);
+        break;
       }
-      if (op.signer !== undefined) {
-        add("SIGNER_MODIFIED", "high", 35, `Operation ${index} modifies account signers (weight ${op.signer.weight ?? "unknown"}).`, index);
+      case "clawback":
+        invalidAmount(index, op.type, op.amount);
+        add("CLAWBACK_OPERATION", "high", 60, `Operation ${index} performs an asset clawback from ${op.from}.`, index);
+        break;
+      case "clawbackClaimableBalance":
+        add("CLAWBACK_OPERATION", "high", 60, `Operation ${index} claws back a claimable balance.`, index);
+        break;
+      case "setTrustLineFlags":
+        add("TRUSTLINE_FLAGS_MODIFIED", "medium", 25, `Operation ${index} modifies trustline authorization flags for ${op.trustor}.`, index);
+        break;
+      case "allowTrust":
+        add("TRUSTLINE_AUTHORIZATION_CHANGED", "medium", 25, `Operation ${index} ${op.authorize ? "authorizes" : "deauthorizes"} a trustline of ${op.trustor}.`, index);
+        break;
+      case "changeTrust": {
+        const limit = op.limit ?? MAX_TRUSTLINE_LIMIT;
+        if (limit === MAX_TRUSTLINE_LIMIT) add("UNLIMITED_TRUSTLINE", "medium", 20, `Operation ${index} sets an unlimited trustline limit (${MAX_TRUSTLINE_LIMIT}).`, index);
+        else if (decimalStringToBaseUnits(limit) === 0n) add("TRUSTLINE_REMOVED", "medium", 20, `Operation ${index} removes a trustline (limit 0).`, index);
+        break;
       }
-      if (op.lowThreshold !== undefined || op.medThreshold !== undefined || op.highThreshold !== undefined) {
-        add("THRESHOLD_MODIFIED", "high", 30, `Operation ${index} changes signature thresholds.`, index);
-      }
-    }
-
-    if (op.type === "clawback" || op.type === "clawbackClaimableBalance") {
-      add("CLAWBACK_OPERATION", "high", 35, `Operation ${index} performs an asset clawback.`, index);
-    }
-
-    if (op.type === "setTrustLineFlags") {
-      add("TRUSTLINE_FLAGS_MODIFIED", "medium", 20, `Operation ${index} modifies trustline authorization flags.`, index);
-    }
-
-    if (op.type === "invokeHostFunction") {
-      const info = operations[index]?.details ?? {};
-      const tt = info.tokenTransfer;
-      if (tt) {
-        if (!tt.isOfficialUsdcSac) {
-          add(
-            "NON_OFFICIAL_TOKEN_CONTRACT",
-            "high",
-            35,
-            `Operation ${index} calls transfer() on ${tt.contractId}, which is NOT the official Circle USDC SAC for this network.`,
-            index,
-          );
+      case "createClaimableBalance":
+        invalidAmount(index, op.type, op.amount);
+        add("CLAIMABLE_BALANCE_CREATED", "medium", 25,
+          `Operation ${index} locks ${op.amount} ${details.asset} in a claimable balance for ${(details.claimants ?? []).join(", ")}.`, index);
+        break;
+      case "claimClaimableBalance":
+        add("CLAIMABLE_BALANCE_CLAIMED", "low", 10, `Operation ${index} claims a claimable balance whose amount is not in the envelope.`, index);
+        break;
+      case "manageSellOffer":
+      case "createPassiveSellOffer":
+        invalidAmount(index, op.type, op.amount);
+        add("DEX_OFFER", "high", 35, `Operation ${index} places a DEX sell offer (${details.amount} ${details.selling} at ${details.price}); fills happen at market prices.`, index);
+        break;
+      case "manageBuyOffer":
+        invalidAmount(index, op.type, op.buyAmount);
+        add("DEX_OFFER", "high", 35, `Operation ${index} places a DEX buy offer (${details.buyAmount} ${details.buying} at ${details.price}); fills happen at market prices.`, index);
+        break;
+      case "liquidityPoolDeposit":
+      case "liquidityPoolWithdraw":
+        add("LIQUIDITY_POOL_OPERATION", "high", 35, `Operation ${index} moves funds ${op.type === "liquidityPoolDeposit" ? "into" : "out of"} a liquidity pool whose asset composition is not in the envelope.`, index);
+        break;
+      case "pathPaymentStrictSend":
+      case "pathPaymentStrictReceive":
+        invalidAmount(index, op.type, details.sendAmount);
+        invalidAmount(index, op.type, details.destAmount);
+        add("PATH_PAYMENT", "medium", 20, `Operation ${index} is a path payment; worst-case send amount is ${details.sendMax} ${details.sendAsset}.`, index);
+        break;
+      case "payment":
+        invalidAmount(index, op.type, op.amount);
+        if (memo.type === "none") hasPaymentWithoutMemo = true;
+        break;
+      case "createAccount":
+        invalidAmount(index, op.type, op.startingBalance);
+        if (decimalStringToBaseUnits(op.startingBalance) > 100_000_000n)
+          add("CREATE_ACCOUNT_FUNDING", "medium", 20, `Operation ${index} funds a new account with ${op.startingBalance} XLM.`, index);
+        break;
+      case "bumpSequence":
+        add("SEQUENCE_BUMPED", "high", 35, `Operation ${index} bumps the account sequence to ${op.bumpTo}, invalidating earlier envelopes.`, index);
+        break;
+      case "beginSponsoringFutureReserves":
+        add("SPONSORSHIP_STARTED", "medium", 20, `Operation ${index} begins sponsoring future reserves for ${op.sponsoredId}.`, index);
+        break;
+      case "endSponsoringFutureReserves":
+        add("SPONSORSHIP_ENDED", "low", 10, `Operation ${index} ends reserve sponsorship.`, index);
+        break;
+      case "manageData":
+        add("ACCOUNT_DATA_MODIFIED", "low", 10, `Operation ${index} modifies account data entry "${op.name}".`, index);
+        break;
+      case "inflation":
+        add("INFLATION_OPERATION", "low", 10, `Operation ${index} runs the inflation operation.`, index);
+        break;
+      case "extendFootprintTtl":
+      case "restoreFootprint":
+        add("FOOTPRINT_OPERATION", "low", 10, `Operation ${index} is a Soroban footprint operation (${op.type}).`, index);
+        break;
+      case "invokeHostFunction": {
+        const tt = details.tokenTransfer;
+        if (details.hostFunctionType !== "hostFunctionTypeInvokeContract") {
+          add("SOROBAN_DEPLOY_OR_UPLOAD", "high", 45,
+            `Operation ${index} is a Soroban ${details.hostFunctionType} host function (upload/deploy class), not a contract invocation.`, index);
+        } else if (tt) {
+          if (BigInt(tt.amountBaseUnits) <= 0n) add("INVALID_AMOUNT", "critical", 70, `Operation ${index} token transfer amount is non-positive.`, index);
+          if (!tt.isOfficialUsdcSac) {
+            add("NON_OFFICIAL_TOKEN_CONTRACT", "high", 60,
+              `Operation ${index} calls transfer() on ${tt.contractId}, which is NOT the official Circle USDC SAC for this network.`, index);
+          }
+        } else {
+          const known = policy?.allowedContracts?.includes(details.contractId);
+          const target = details.contractId ? `${details.contractId}::${details.functionName ?? "fn"}` : details.hostFunctionType;
+          add("SOROBAN_CONTRACT_CALL", known ? "low" : "medium", known ? 10 : 25,
+            `Operation ${index} invokes Soroban host function (${target})${known ? " on a policy-allowed contract" : " on a contract not in policy.allowedContracts"}; inspect simulated balance changes before signing.`, index);
         }
-      } else {
-        const target = info.contractId ? `${info.contractId}::${info.functionName ?? "fn"}` : info.hostFunctionType;
-        add(
-          "SOROBAN_CONTRACT_CALL",
-          "medium",
-          15,
-          `Operation ${index} invokes Soroban host function (${target}); inspect simulated balance changes before signing.`,
-          index,
-        );
+        // Auth entries: what the agent actually authorizes.
+        const topKey = details.invocation ? invocationKey(details.invocation) : null;
+        const seenAuthAddresses = new Set();
+        for (const entry of details.authEntries ?? []) {
+          if (entry.address) {
+            if (seenAuthAddresses.has(entry.address)) {
+              add("DUPLICATE_AUTH_ENTRY", "high", 40, `Operation ${index} carries multiple auth entries for ${entry.address}.`, index);
+            }
+            seenAuthAddresses.add(entry.address);
+          }
+          const rootKey = invocationKey(entry.invocation);
+          if (topKey && rootKey !== topKey) {
+            add("AUTH_INVOCATION_MISMATCH", "critical", 70,
+              `Operation ${index} auth entry for ${entry.address ?? "source account"} authorizes ${entry.invocation?.contractId ?? entry.invocation?.type}::${entry.invocation?.functionName ?? ""}, which is not the top-level invocation.`, index);
+          }
+          for (const inv of flattenInvocations(entry.invocation)) {
+            if (inv.type === "createContract") {
+              add("AUTH_CREATE_CONTRACT", "high", 45, `Operation ${index} auth entry authorizes contract creation.`, index);
+            }
+            const move = inv.tokenMovement;
+            if (move && (move.kind === "approve")) {
+              const amt = BigInt(move.amountBaseUnits);
+              add("AUTH_TOKEN_APPROVAL", amt >= 10_000_000_000n ? "high" : "medium", amt >= 10_000_000_000n ? 45 : 25,
+                `Operation ${index} auth entry approves ${move.to} to spend ${move.amountUsdc} from ${move.from}.`, index);
+            }
+          }
+        }
+        break;
       }
-    }
-
-    if (op.type === "changeTrust") {
-      const limit = op.limit ?? MAX_TRUSTLINE_LIMIT;
-      if (limit === MAX_TRUSTLINE_LIMIT) {
-        add("UNLIMITED_TRUSTLINE", "low", 10, `Operation ${index} sets an unlimited trustline limit (${MAX_TRUSTLINE_LIMIT}).`, index);
-      }
-    }
-
-    if (
-      (op.type === "payment" || op.type === "pathPaymentStrictSend" || op.type === "pathPaymentStrictReceive") &&
-      memo.type === "none"
-    ) {
-      hasPaymentWithoutMemo = true;
+      default:
+        if (op.type.startsWith("revoke") && op.type.endsWith("Sponsorship")) {
+          add("SPONSORSHIP_REVOKED", "medium", 25, `Operation ${index} revokes sponsorship (${op.type}), which can lock reserves.`, index);
+        }
+        break;
     }
   }
 
@@ -497,104 +904,112 @@ function analyzeFindings({ innerTx, operations, feeStroops, timeBounds, memo, si
     add("PAYMENT_WITHOUT_MEMO", "low", 5, "Payment operation has no memo; custodial exchanges and anchors often require a memo.");
   }
 
-  // Live Soroban simulation findings
+  const hasSoroban = operations.some((op) => ["invokeHostFunction", "extendFootprintTtl", "restoreFootprint"].includes(op.type));
+  if (hasSoroban && simulation?.status === "unavailable") {
+    add("SIMULATION_UNAVAILABLE", "high", 60,
+      `Live Soroban simulation was unavailable (${simulation.error ?? "RPC error"}); refusing to call this envelope safe without simulation.`);
+  }
+  if (hasSoroban && simulation?.status === "skipped") {
+    add("SIMULATION_SKIPPED", "high", 45,
+      "Soroban simulation was skipped (simulate:false); verdict is based on static decoding only.");
+  }
   if (simulation?.status === "reverted") {
-    add(
-      "SIMULATION_REVERTED",
-      "high",
-      60,
-      `Live Soroban simulation failed (transaction will revert on-chain): ${simulation.error}`,
-    );
+    add("SIMULATION_REVERTED", "high", 60,
+      `Live Soroban simulation failed (transaction will revert on-chain): ${simulation.error}`);
   }
   if (simulation?.restoreRequired) {
-    add(
-      "FOOTPRINT_RESTORE_REQUIRED",
-      "medium",
-      15,
-      "Soroban simulation indicates archived contract state must be restored before execution.",
-    );
+    add("FOOTPRINT_RESTORE_REQUIRED", "medium", 25,
+      "Soroban simulation indicates archived contract state must be restored before execution.");
   }
   if (simulation?.status === "simulated") {
+    if (simulation.minResourceFeeStroops !== null && simulation.minResourceFeeStroops !== undefined
+        && feeStroops < simulation.minResourceFeeStroops) {
+      add("FEE_BELOW_MIN_RESOURCE_FEE", "high", 40,
+        `Envelope fee ${feeStroops} stroops is below the simulated minResourceFee ${simulation.minResourceFeeStroops} stroops; submission would fail or be under-resourced.`);
+    }
+    if ((simulation.decodeFailures ?? 0) > 0) {
+      add("UNDECODABLE_SIMULATION_EVENTS", "medium", 25,
+        `${simulation.decodeFailures} simulation event(s) could not be decoded; balance changes may be incomplete.`);
+    }
+    if ((simulation.unverifiedEvents ?? []).length > 0) {
+      add("UNVERIFIED_CONTRACT_EVENTS", "medium", 25,
+        `${simulation.unverifiedEvents.length} transfer-like event(s) came from contracts that are not a known SAC or policy-allowed token; they are excluded from balance changes and policy amounts.`);
+    }
     const topLevelTransfers = new Set(
-      operations
-        .map((op) => op.details?.tokenTransfer)
-        .filter(Boolean)
+      operations.map((op) => op.details?.tokenTransfer).filter(Boolean)
         .map((tt) => `${tt.contractId}|${tt.from}|${tt.to}|${tt.amountBaseUnits}`),
     );
     for (const tr of simulation.transfers ?? []) {
       const key = `${tr.contractId}|${tr.from}|${tr.to}|${tr.amountBaseUnits}`;
-      if (tr.from === innerTx.source && !topLevelTransfers.has(key)) {
-        add(
-          "HIDDEN_ASSET_DRAIN",
-          "critical",
-          70,
-          `Hidden inner contract ${tr.kind} drains ${tr.amountFormatted} ${tr.asset} from ${tr.from} to ${tr.to ?? "burn"} — not visible in top-level XDR arguments!`,
-        );
+      const fromProtected = tr.from && protectedSet.has(normalizeStellarAddress(tr.from));
+      if (fromProtected && !topLevelTransfers.has(key)) {
+        add("HIDDEN_ASSET_DRAIN", "critical", 70,
+          `Hidden inner contract ${tr.kind} drains ${tr.amountFormatted} ${tr.asset} from ${tr.from} to ${tr.to ?? "burn"}; not visible in top-level XDR arguments!`);
       }
     }
     for (const appr of simulation.approvals ?? []) {
-      const amt = Number(appr.amountBaseUnits) / STROOPS_PER_UNIT;
-      const isLarge = amt >= 1000;
-      add(
-        "TOKEN_APPROVAL_GRANTED",
-        isLarge ? "high" : "medium",
-        isLarge ? 40 : 20,
-        `Simulated contract grants ${appr.spender} approval to spend ${appr.amountFormatted} ${appr.asset} from ${appr.from}.`,
-      );
+      if (!protectedSet.has(normalizeStellarAddress(appr.from))) continue;
+      const isLarge = BigInt(appr.amountBaseUnits) >= 10_000_000_000n; // 1000 units
+      add("TOKEN_APPROVAL_GRANTED", isLarge ? "high" : "medium", isLarge ? 45 : 25,
+        `Simulated contract grants ${appr.spender} approval to spend ${appr.amountFormatted} ${appr.asset} from ${appr.from}.`);
     }
   }
 
-  // Live Horizon counterparty intelligence findings
+  if (counterpartyCheck?.truncated) {
+    add("HORIZON_CHECK_TRUNCATED", "high", 40,
+      `Horizon counterparty check covered ${counterpartyCheck.checkedCount} of ${counterpartyCheck.totalRequested} addresses; unchecked counterparties remain.`);
+  }
   if (Array.isArray(counterparties) && counterparties.length > 0) {
     const byAddr = new Map(counterparties.map((c) => [c.address, c]));
-    const officialIssuer = USDC_CLASSIC_ISSUER[targetNetwork];
-    const sendingUsdcTo = new Set();
+    const usdcAmountByDest = new Map();
     const fundingNotCreateTo = new Set();
-
+    const addUsdc = (addr, units) => {
+      const key = normalizeStellarAddress(addr);
+      usdcAmountByDest.set(key, (usdcAmountByDest.get(key) ?? 0n) + units);
+    };
     for (const [index, op] of innerTx.operations.entries()) {
       const details = operations[index]?.details ?? {};
-      if (op.type === "payment") {
-        fundingNotCreateTo.add(op.destination);
-        if (op.asset?.code === "USDC" && op.asset?.issuer === officialIssuer) sendingUsdcTo.add(op.destination);
-      } else if (details.tokenTransfer) {
-        fundingNotCreateTo.add(details.tokenTransfer.to);
-        if (details.tokenTransfer.isOfficialUsdcSac) sendingUsdcTo.add(details.tokenTransfer.to);
-      }
+      for (const dest of operationDestinations(op, details)) fundingNotCreateTo.add(dest);
+      if (op.type === "payment" && isOfficialUsdcAsset(op.asset, targetNetwork)) addUsdc(op.destination, decimalStringToBaseUnits(op.amount));
+      if (op.type === "createClaimableBalance" && isOfficialUsdcAsset(op.asset, targetNetwork))
+        for (const c of details.claimants ?? []) addUsdc(c, decimalStringToBaseUnits(op.amount));
+      if (details.tokenTransfer?.isOfficialUsdcSac) addUsdc(details.tokenTransfer.to, BigInt(details.tokenTransfer.amountBaseUnits));
     }
     for (const tr of simulation?.transfers ?? []) {
-      if (tr.to) {
-        fundingNotCreateTo.add(tr.to);
-        if (tr.isOfficialUsdcSac) sendingUsdcTo.add(tr.to);
+      if (tr.to && protectedSet.has(normalizeStellarAddress(tr.from ?? ""))) {
+        fundingNotCreateTo.add(normalizeStellarAddress(tr.to));
+        if (tr.isOfficialUsdcSac) addUsdc(tr.to, BigInt(tr.amountBaseUnits));
       }
     }
-
     for (const addr of fundingNotCreateTo) {
       const info = byAddr.get(addr);
       if (!info) continue;
-      if (info.status === "unfunded") {
-        add(
-          "RECIPIENT_UNFUNDED",
-          "high",
-          35,
-          `Horizon check: recipient ${addr} does not exist on ${targetNetwork} (unfunded account — transfer will fail).`,
-        );
-      } else if (info.status === "active") {
-        if (sendingUsdcTo.has(addr) && !info.hasUsdcTrustline) {
-          add(
-            "RECIPIENT_MISSING_USDC_TRUSTLINE",
-            "high",
-            35,
-            `Horizon check: recipient ${addr} lacks a Circle USDC trustline on ${targetNetwork} (transfer will fail with op_no_trust).`,
-          );
+      if (info.status === "unavailable") {
+        add("HORIZON_UNAVAILABLE", "high", 40,
+          `Horizon check for counterparty ${addr} was unavailable (${info.error ?? "lookup failed"}); readiness is unverified.`);
+      } else if (info.status === "unfunded") {
+        add("RECIPIENT_UNFUNDED", "high", 60,
+          `Horizon check: recipient ${addr} does not exist on ${targetNetwork} (unfunded account; transfer will fail).`);
+      } else if (info.status === "active" && usdcAmountByDest.has(addr)) {
+        if (!info.hasUsdcTrustline) {
+          add("RECIPIENT_MISSING_USDC_TRUSTLINE", "high", 60,
+            `Horizon check: recipient ${addr} lacks a Circle USDC trustline on ${targetNetwork} (transfer will fail with op_no_trust).`);
+        } else if (info.usdcTrustlineAuthorized === false) {
+          add("RECIPIENT_USDC_TRUSTLINE_UNAUTHORIZED", "high", 60,
+            `Horizon check: recipient ${addr} USDC trustline is not authorized by the issuer.`);
+        } else if (info.usdcTrustlineLimit !== null && info.usdcTrustlineLimit !== undefined) {
+          const headroom = decimalStringToBaseUnits(info.usdcTrustlineLimit)
+            - decimalStringToBaseUnits(info.usdcBalance ?? "0")
+            - decimalStringToBaseUnits(info.usdcBuyingLiabilities ?? "0");
+          if (headroom < usdcAmountByDest.get(addr)) {
+            add("RECIPIENT_USDC_LIMIT_INSUFFICIENT", "high", 60,
+              `Horizon check: recipient ${addr} USDC trustline headroom is below the amount being sent.`);
+          }
         }
-        if (info.flags?.authClawbackEnabled) {
-          add(
-            "COUNTERPARTY_CLAWBACK_ENABLED",
-            "medium",
-            15,
-            `Horizon check: counterparty ${addr} has auth_clawback_enabled set.`,
-          );
-        }
+      }
+      if (info.status === "active" && info.flags?.authClawbackEnabled) {
+        add("COUNTERPARTY_CLAWBACK_ENABLED", "medium", 20,
+          `Horizon check: counterparty ${addr} has auth_clawback_enabled set.`);
       }
     }
   }
@@ -602,142 +1017,142 @@ function analyzeFindings({ innerTx, operations, feeStroops, timeBounds, memo, si
   return findings;
 }
 
-function evaluatePolicy({ policy, innerTx, operations, feeStroops, timeBounds, targetNetwork, nowSeconds, simulation }) {
+function evaluatePolicy({ policy, innerTx, operations, feeStroops, feeSource, timeBounds, targetNetwork, nowSeconds, simulation }) {
   if (!policy) return [];
   const violations = [];
   const fail = (code, severity, message, operationIndex = null) => {
     violations.push(operationIndex === null ? { code, severity, message } : { code, severity, message, operationIndex });
   };
+  const protectedSet = protectedAccounts({ innerTx, feeSource });
 
   if (policy.maxFeeXlm !== undefined) {
-    const feeXlm = feeStroops / STROOPS_PER_UNIT;
-    if (feeXlm > policy.maxFeeXlm) {
-      fail("POLICY_MAX_FEE_EXCEEDED", "high", `Fee ${feeXlm.toFixed(7)} XLM exceeds policy maxFeeXlm (${policy.maxFeeXlm}).`);
+    if (BigInt(feeStroops) > numberToBaseUnits(policy.maxFeeXlm)) {
+      fail("POLICY_MAX_FEE_EXCEEDED", "high",
+        `Fee ${stroopsToXlm(feeStroops)} XLM exceeds policy maxFeeXlm (${policy.maxFeeXlm}).`);
     }
   }
-
   if (policy.requireMaxTimeSeconds !== undefined) {
     if (timeBounds.isUnbounded) {
-      fail(
-        "POLICY_MAX_TIME_EXCEEDED",
-        "high",
-        `Transaction has no maxTime, violating policy requireMaxTimeSeconds (${policy.requireMaxTimeSeconds}s).`,
-      );
+      fail("POLICY_MAX_TIME_EXCEEDED", "high",
+        `Transaction has no maxTime, violating policy requireMaxTimeSeconds (${policy.requireMaxTimeSeconds}s).`);
     } else {
       const ttl = Number(timeBounds.maxTime) - nowSeconds;
       if (ttl > policy.requireMaxTimeSeconds) {
-        fail(
-          "POLICY_MAX_TIME_EXCEEDED",
-          "high",
-          `Transaction expires in ${ttl}s, exceeding policy requireMaxTimeSeconds (${policy.requireMaxTimeSeconds}s).`,
-        );
+        fail("POLICY_MAX_TIME_EXCEEDED", "high",
+          `Transaction expires in ${ttl}s, exceeding policy requireMaxTimeSeconds (${policy.requireMaxTimeSeconds}s).`);
       }
     }
   }
 
-  const officialIssuer = USDC_CLASSIC_ISSUER[targetNetwork];
-  let totalUsdc = 0;
+  let totalUsdcUnits = 0n;
+  const checkDestination = (destination, index, context) => {
+    const dest = normalizeStellarAddress(destination);
+    if (policy.expectedPayTo && dest !== policy.expectedPayTo) {
+      fail("POLICY_EXPECTED_PAYTO_MISMATCH", "critical",
+        `${context} sends to ${dest}, which does not match policy.expectedPayTo (${policy.expectedPayTo}).`, index);
+    }
+    if (policy.allowedDestinations && !policy.allowedDestinations.includes(dest)) {
+      fail("POLICY_DESTINATION_NOT_ALLOWED", "critical",
+        `${context} targets ${dest}, which is not in policy.allowedDestinations.`, index);
+    }
+  };
 
   for (const [index, op] of innerTx.operations.entries()) {
     const details = operations[index]?.details ?? {};
-
     if (policy.forbidOps?.includes(op.type)) {
       fail("POLICY_FORBIDDEN_OPERATION", "critical", `Operation ${index} (${op.type}) is forbidden by policy.forbidOps.`, index);
     }
-
-    const destination =
-      details.tokenTransfer?.to ??
-      (["payment", "pathPaymentStrictSend", "pathPaymentStrictReceive", "createAccount", "accountMerge"].includes(op.type)
-        ? op.destination
-        : null);
-
-    if (destination && policy.expectedPayTo && destination !== policy.expectedPayTo) {
-      fail(
-        "POLICY_EXPECTED_PAYTO_MISMATCH",
-        "critical",
-        `Operation ${index} sends to ${destination}, which does not match policy.expectedPayTo (${policy.expectedPayTo}).`,
-        index,
-      );
+    for (const dest of operationDestinations(op, details)) {
+      checkDestination(dest, index, `Operation ${index}`);
     }
-
-    if (destination && policy.allowedDestinations && !policy.allowedDestinations.includes(destination)) {
-      fail(
-        "POLICY_DESTINATION_NOT_ALLOWED",
-        "critical",
-        `Operation ${index} targets ${destination}, which is not in policy.allowedDestinations.`,
-        index,
-      );
-    }
-
-    if (op.type === "invokeHostFunction" && details.contractId && policy.allowedContracts) {
-      if (!policy.allowedContracts.includes(details.contractId)) {
-        fail(
-          "POLICY_CONTRACT_NOT_ALLOWED",
-          "critical",
-          `Operation ${index} invokes contract ${details.contractId}, which is not in policy.allowedContracts.`,
-          index,
-        );
+    if (op.type === "invokeHostFunction") {
+      if (policy.allowedContracts) {
+        if (!details.contractId) {
+          fail("POLICY_CONTRACT_NOT_ALLOWED", "critical",
+            `Operation ${index} is a ${details.hostFunctionType} host function with no contract id in policy.allowedContracts.`, index);
+        } else if (!policy.allowedContracts.includes(details.contractId)) {
+          fail("POLICY_CONTRACT_NOT_ALLOWED", "critical",
+            `Operation ${index} invokes contract ${details.contractId}, which is not in policy.allowedContracts.`, index);
+        }
+      }
+      for (const entry of details.authEntries ?? []) {
+        for (const inv of flattenInvocations(entry.invocation)) {
+          if (policy.allowedContracts && inv.contractId && !policy.allowedContracts.includes(inv.contractId)) {
+            fail("POLICY_CONTRACT_NOT_ALLOWED", "critical",
+              `Operation ${index} auth entry invokes contract ${inv.contractId}, which is not in policy.allowedContracts.`, index);
+          }
+          const move = inv.tokenMovement;
+          if (move && protectedSet.has(normalizeStellarAddress(move.from))) {
+            checkDestination(move.to, index, `Operation ${index} auth ${move.kind}`);
+            if (policy.maxAmountUsdc !== undefined && move.kind === "transfer" && move.isOfficialUsdcSac
+                && simulation?.status !== "simulated") {
+              // Static top-level transfer is counted below; only count auth transfers that differ.
+              const tt = details.tokenTransfer;
+              const sameAsTop = tt && tt.from === normalizeStellarAddress(move.from)
+                && tt.to === normalizeStellarAddress(move.to) && tt.amountBaseUnits === move.amountBaseUnits;
+              if (!sameAsTop) totalUsdcUnits += BigInt(move.amountBaseUnits);
+            }
+          }
+        }
+      }
+      if (policy.maxAmountUsdc !== undefined && details.tokenTransfer) {
+        if (!details.tokenTransfer.isOfficialUsdcSac) {
+          fail("POLICY_UNVERIFIED_TOKEN_CONTRACT", "critical",
+            `Operation ${index} calls transfer() on non-official USDC contract ${details.tokenTransfer.contractId}.`, index);
+        } else if (simulation?.status !== "simulated") {
+          const units = BigInt(details.tokenTransfer.amountBaseUnits);
+          if (units > 0n) totalUsdcUnits += units;
+        }
       }
     }
-
-    if (policy.maxAmountUsdc !== undefined) {
-      if (details.tokenTransfer) {
-        if (!details.tokenTransfer.isOfficialUsdcSac) {
-          fail(
-            "POLICY_UNVERIFIED_TOKEN_CONTRACT",
-            "critical",
-            `Operation ${index} calls transfer() on non-official USDC contract ${details.tokenTransfer.contractId}.`,
-            index,
-          );
-        } else if (simulation?.status !== "simulated") {
-          totalUsdc += Number(details.tokenTransfer.amountBaseUnits) / STROOPS_PER_UNIT;
-        }
-      } else if (op.type === "payment" && op.asset?.code === "USDC" && op.asset?.issuer === officialIssuer) {
-        totalUsdc += Number(op.amount);
+    if (policy.maxAmountUsdc !== undefined && op.type !== "invokeHostFunction") {
+      const outflow = operationUsdcOutflow(op, details, targetNetwork);
+      if (outflow === null) {
+        fail("POLICY_UNMODELED_AMOUNT", "critical",
+          `Operation ${index} (${op.type}) moves pool assets whose USDC amount cannot be verified against policy.maxAmountUsdc.`, index);
+      } else if (outflow > 0n) {
+        totalUsdcUnits += outflow;
       }
     }
   }
 
-  // Enforce policy on LIVE simulated Soroban transfers too (catches hidden drains!)
   if (simulation?.status === "simulated") {
     for (const tr of simulation.transfers ?? []) {
-      if (tr.to && policy.expectedPayTo && tr.to !== policy.expectedPayTo) {
-        fail(
-          "POLICY_EXPECTED_PAYTO_MISMATCH",
-          "critical",
-          `Simulated contract transfer sends to ${tr.to}, violating policy.expectedPayTo (${policy.expectedPayTo}).`,
-        );
+      const fromProtected = tr.from && protectedSet.has(normalizeStellarAddress(tr.from));
+      if (!fromProtected) continue;
+      if (tr.to) checkDestination(tr.to, null, "Simulated contract transfer");
+      if (policy.maxAmountUsdc !== undefined && tr.isOfficialUsdcSac) {
+        const units = BigInt(tr.amountBaseUnits);
+        if (units > 0n) totalUsdcUnits += units;
       }
-      if (tr.to && policy.allowedDestinations && !policy.allowedDestinations.includes(tr.to)) {
-        fail(
-          "POLICY_DESTINATION_NOT_ALLOWED",
-          "critical",
-          `Simulated contract transfer sends to ${tr.to}, which is not in policy.allowedDestinations.`,
-        );
-      }
-      if (policy.maxAmountUsdc !== undefined && tr.from === innerTx.source && tr.isOfficialUsdcSac) {
-        totalUsdc += Number(tr.amountBaseUnits) / STROOPS_PER_UNIT;
+    }
+    for (const appr of simulation.approvals ?? []) {
+      if (protectedSet.has(normalizeStellarAddress(appr.from))) {
+        checkDestination(appr.spender, null, "Simulated token approval");
       }
     }
   }
 
-  if (policy.maxAmountUsdc !== undefined && totalUsdc > policy.maxAmountUsdc + 1e-12) {
-    fail(
-      "POLICY_MAX_AMOUNT_EXCEEDED",
-      "critical",
-      `Total USDC transfer (${totalUsdc.toFixed(7)} USDC) exceeds policy.maxAmountUsdc (${policy.maxAmountUsdc} USDC).`,
-    );
+  if (policy.maxAmountUsdc !== undefined && totalUsdcUnits > numberToBaseUnits(policy.maxAmountUsdc)) {
+    fail("POLICY_MAX_AMOUNT_EXCEEDED", "critical",
+      `Total USDC transfer (${baseUnitsToDecimal(totalUsdcUnits)} USDC) exceeds policy.maxAmountUsdc (${policy.maxAmountUsdc} USDC).`);
   }
 
-  // Deduplicate identical policy violation codes on the same operation
   const seen = new Set();
   return violations.filter((v) => {
-    const k = `${v.code}|${v.operationIndex ?? "tx"}`;
+    const k = `${v.code}|${v.operationIndex ?? "tx"}|${v.message}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
 }
+
+const DO_NOT_SIGN_CODES = new Set([
+  "SIMULATION_REVERTED", "SIMULATION_UNAVAILABLE", "EXPIRED_TIMEBOUNDS",
+  "RECIPIENT_UNFUNDED", "RECIPIENT_MISSING_USDC_TRUSTLINE",
+  "RECIPIENT_USDC_TRUSTLINE_UNAUTHORIZED", "RECIPIENT_USDC_LIMIT_INSUFFICIENT",
+  "SIGNER_MODIFIED", "THRESHOLD_MODIFIED", "NON_OFFICIAL_TOKEN_CONTRACT", "CLAWBACK_OPERATION",
+]);
 
 function scoreSummary(findings, policyViolations) {
   const rawScore = findings.reduce((sum, item) => sum + item.scoreImpact, 0);
@@ -746,39 +1161,40 @@ function scoreSummary(findings, policyViolations) {
   const hasCritical =
     findings.some((item) => item.severity === "critical") ||
     policyViolations.some((item) => item.severity === "critical");
-  const hasRevert = findings.some((item) => item.code === "SIMULATION_REVERTED");
-  const hasPolicyViolation = policyViolations.length > 0;
+  const hasHigh = findings.some((item) => item.severity === "high");
+  const hasDoNotSignCode = findings.some((item) => DO_NOT_SIGN_CODES.has(item.code));
   const riskLevel =
-    hasCritical || riskScore >= 75
-      ? "critical"
-      : riskScore >= 50 || hasRevert
-        ? "high"
-        : riskScore >= 20
-          ? "medium"
-          : "low";
+    hasCritical || riskScore >= 75 ? "critical"
+    : riskScore >= 50 || hasHigh ? "high"
+    : riskScore >= 20 ? "medium" : "low";
   const recommendation =
-    hasCritical || hasPolicyViolation || hasRevert || riskScore >= 60
+    hasCritical || policyViolations.length > 0 || hasDoNotSignCode || riskScore >= 60
       ? "do_not_sign"
-      : riskScore >= 20
+      : riskScore >= 20 || hasHigh
         ? "review_required"
         : "safe_to_sign";
   return { riskScore, riskLevel, recommendation };
 }
 
 function buildExplanation({ operations, x402Payment, findings, policyViolations, riskScore, riskLevel, recommendation, feeXlm, simulation }) {
-  const opSummary = x402Payment
-    ? `x402 token transfer of ${x402Payment.amountUsdc} ${x402Payment.isOfficialUsdcSac ? "USDC (official SAC)" : "unverified token"} to ${x402Payment.to}`
-    : `${operations.length} operation(s) (${operations.map((o) => o.type).join(", ")})`;
-
+  const opSummary = `${operations.length} operation(s) (${operations.map((o) => o.type).join(", ")})`
+    + (x402Payment
+      ? ` including an x402 token transfer of ${x402Payment.amountUsdc} ${x402Payment.isOfficialUsdcSac ? "USDC (official SAC)" : "unverified token"} to ${x402Payment.to}`
+      : "");
   const simNote =
     simulation?.status === "simulated" && simulation.latestLedger
       ? ` Verified live on Soroban ledger #${simulation.latestLedger}.`
-      : "";
-
+      : simulation?.status === "unavailable"
+        ? " Live simulation was unavailable."
+        : simulation?.status === "skipped"
+          ? " Live simulation was skipped."
+          : "";
   if (recommendation === "safe_to_sign") {
-    return `Safe to sign (${riskLevel}, score ${riskScore}/100): ${opSummary} with fee ${feeXlm} XLM.${simNote} No security findings or policy violations detected.`;
+    const findingNote = findings.length === 0
+      ? "No security findings or policy violations detected."
+      : `Minor finding(s) noted: ${findings.map((f) => f.code).join(", ")}. No policy violations detected.`;
+    return `Safe to sign (${riskLevel}, score ${riskScore}/100): ${opSummary} with fee ${feeXlm} XLM.${simNote} ${findingNote}`;
   }
-
   const reasons = [...policyViolations.map((v) => v.code), ...findings.map((f) => f.code)].slice(0, 4);
   const prefix = recommendation === "do_not_sign" ? "DO NOT SIGN" : "Review required";
   return `${prefix} (${riskLevel}, score ${riskScore}/100) for ${opSummary}: flagged ${reasons.join(", ")}.${simNote}`;
@@ -787,6 +1203,11 @@ function buildExplanation({ operations, x402Payment, findings, policyViolations,
 function parseRequestCore(body, defaultNetwork) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new InvalidXdrError("request body must be a JSON object containing an xdr string");
+  }
+  for (const key of Object.keys(body)) {
+    if (!REQUEST_FIELDS.has(key)) {
+      throw new InvalidXdrError(`"${key}" is not a recognized request field`);
+    }
   }
   const rawXdr = body.xdr;
   if (typeof rawXdr !== "string") {
@@ -804,6 +1225,9 @@ function parseRequestCore(body, defaultNetwork) {
   }
   if (body.requireLiveSimulation !== undefined && typeof body.requireLiveSimulation !== "boolean") {
     throw new InvalidXdrError("requireLiveSimulation must be a boolean");
+  }
+  if (body.simulate === false && body.requireLiveSimulation === true) {
+    throw new InvalidXdrError("simulate:false contradicts requireLiveSimulation:true");
   }
 
   const targetNetwork = normalizeTargetNetwork(body.targetNetwork, defaultNetwork);
@@ -825,6 +1249,7 @@ function parseRequestCore(body, defaultNetwork) {
   return {
     xdrString,
     targetNetwork,
+    sellerNetwork: defaultNetwork,
     policy,
     parsed,
     isFeeBump,
@@ -834,58 +1259,71 @@ function parseRequestCore(body, defaultNetwork) {
   };
 }
 
-function assembleReport({ parsed, isFeeBump, innerTx, targetNetwork, policy, nowSeconds, simulation, counterparties }) {
+function readPreconditions(innerTx) {
+  const extraSigners = (innerTx.extraSigners ?? []).map((s) => {
+    try { return typeof s === "string" ? s : s.toString(); } catch { return "unknown"; }
+  });
+  return {
+    ledgerBounds: innerTx.ledgerBounds
+      ? { minLedger: innerTx.ledgerBounds.minLedger, maxLedger: innerTx.ledgerBounds.maxLedger }
+      : null,
+    minAccountSequence: innerTx.minAccountSequence ? String(innerTx.minAccountSequence) : null,
+    minAccountSequenceAge: innerTx.minAccountSequenceAge ? String(innerTx.minAccountSequenceAge) : null,
+    minAccountSequenceLedgerGap: innerTx.minAccountSequenceLedgerGap ?? null,
+    extraSigners,
+  };
+}
+
+function assembleReport({ parsed, isFeeBump, innerTx, targetNetwork, sellerNetwork, policy, nowSeconds, simulation, counterparties, counterpartyCheck }) {
   const feeStroops = Number(parsed.fee);
+  const feeSource = isFeeBump ? parsed.feeSource : innerTx.source;
   const feeXlm = stroopsToXlm(feeStroops);
   const memo = formatMemo(innerTx.memo);
   const timeBounds = evaluateTimeBounds(innerTx.timeBounds, nowSeconds);
+  const preconditions = readPreconditions(innerTx);
   const operations = innerTx.operations.map((op, index) => summarizeOperation(op, index, innerTx.source, targetNetwork));
   const x402Payment = operations.find((op) => op.details?.tokenTransfer)?.details.tokenTransfer ?? null;
-  const balanceChanges = computeBalanceChanges({ innerTx, operations, simulation, targetNetwork });
-  const findings = analyzeFindings({ innerTx, operations, feeStroops, timeBounds, memo, simulation, counterparties, targetNetwork });
+  const balance = computeBalanceChanges({ innerTx, operations, simulation, targetNetwork, feeStroops, feeSource });
+  const findings = analyzeFindings({
+    innerTx, operations, feeStroops, feeSource, timeBounds, preconditions, memo,
+    simulation, counterparties, counterpartyCheck, targetNetwork, sellerNetwork, policy, nowSeconds,
+  });
   const policyViolations = evaluatePolicy({
-    policy,
-    innerTx,
-    operations,
-    feeStroops,
-    timeBounds,
-    targetNetwork,
-    nowSeconds,
-    simulation,
+    policy, innerTx, operations, feeStroops, feeSource, timeBounds, targetNetwork, nowSeconds, simulation,
   });
   const { riskScore, riskLevel, recommendation } = scoreSummary(findings, policyViolations);
   const explanation = buildExplanation({
-    operations,
-    x402Payment,
-    findings,
-    policyViolations,
-    riskScore,
-    riskLevel,
-    recommendation,
-    feeXlm,
-    simulation,
+    operations, x402Payment, findings, policyViolations, riskScore, riskLevel, recommendation, feeXlm, simulation,
   });
 
   return {
     service: "tilik-xdr-guard",
     version: "2.0.0",
     targetNetwork,
+    verdictValidForNetwork: targetNetwork,
     envelopeType: isFeeBump ? "fee_bump" : "transaction",
     txHash: parsed.hash().toString("hex"),
     source: innerTx.source,
-    ...(isFeeBump ? { feeSource: parsed.feeSource, innerFeeStroops: Number(innerTx.fee) } : {}),
+    feeSource,
+    ...(isFeeBump ? { innerFeeStroops: Number(innerTx.fee) } : {}),
     sequence: String(innerTx.sequence),
     feeStroops,
     feeXlm,
     memo,
     timeBounds,
+    preconditions,
     signaturesCount: parsed.signatures.length,
+    innerSignaturesCount: isFeeBump ? innerTx.signatures.length : parsed.signatures.length,
+    protectedAccounts: [...protectedAccounts({ innerTx, feeSource })],
     operationsCount: operations.length,
     operations,
     x402Payment,
-    balanceChanges,
+    balanceChanges: balance.changes,
+    balanceChangesPartial: balance.partial,
+    balanceChangesUnreflected: balance.unreflected,
     simulation,
     counterparties,
+    counterpartyCheck: counterpartyCheck ?? null,
     findings,
     policyViolations,
     riskScore,
@@ -932,27 +1370,46 @@ export async function auditTransactionXdrLive(
     });
   }
 
-  const staticDestinations = operations
-    .map((op) => op.details?.tokenTransfer?.to ?? op.details?.destination ?? null)
-    .filter(Boolean);
+  const staticDestinations = [];
+  for (const [index, op] of core.innerTx.operations.entries()) {
+    const details = operations[index]?.details ?? {};
+    staticDestinations.push(...operationDestinations(op, details));
+    if (details.from) staticDestinations.push(details.from);
+    if (details.trustor) staticDestinations.push(details.trustor);
+    for (const entry of details.authEntries ?? []) {
+      for (const inv of flattenInvocations(entry.invocation)) {
+        if (inv.tokenMovement) staticDestinations.push(inv.tokenMovement.to);
+      }
+    }
+  }
 
   const simulation = await simulateSorobanXdr({
     xdrString: core.xdrString,
     targetNetwork: core.targetNetwork,
     operations,
     officialUsdcSac: USDC_SAC[core.targetNetwork],
+    allowedContracts: core.policy?.allowedContracts ?? [],
     rpcUrl,
     fetchImpl,
     requireLive: core.requireLiveSimulation,
   });
 
-  const simDestinations = (simulation.transfers ?? []).map((t) => t.to).filter(Boolean);
-  const counterparties = await inspectCounterparties({
+  const simDestinations = [
+    ...(simulation.transfers ?? []).map((t) => t.to),
+    ...(simulation.approvals ?? []).map((a) => a.spender),
+  ].filter(Boolean);
+  const horizon = await inspectCounterparties({
     addresses: [...staticDestinations, ...simDestinations],
     targetNetwork: core.targetNetwork,
     horizonUrl,
     fetchImpl,
   });
 
-  return assembleReport({ ...core, nowSeconds, simulation, counterparties });
+  return assembleReport({
+    ...core,
+    nowSeconds,
+    simulation,
+    counterparties: horizon.counterparties,
+    counterpartyCheck: horizon.check,
+  });
 }

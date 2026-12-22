@@ -1,6 +1,6 @@
 {
   "name": "tilik-xdr-guard",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Tilik: pre-sign Stellar XDR firewall for AI agents, paid per call over x402.",

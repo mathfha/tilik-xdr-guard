@@ -33,10 +33,10 @@ Agent signs ONLY if recommendation === "safe_to_sign"
 
 ### Key Capabilities
 
-1. **Live Soroban RPC Simulation (`src/simulate-soroban.mjs`):** Executes Soroban XDRs via `simulateTransaction` on official Stellar Soroban RPC, decodes `DiagnosticEvent` SAC `transfer` / `mint` / `burn` / `clawback` / `approve` events, flags `SIMULATION_REVERTED` (preventing wasted fees), flags `HIDDEN_ASSET_DRAIN` (secret inner-contract transfers), and reports `latestLedger` + `minResourceFee`.
-2. **Predicted Net Balance Changes (`balanceChanges[]`):** Blowfish-style per-address asset deltas (`-0.0100000 USDC` / `+0.0100000 USDC`) synthesized from live Soroban VM events and classic operations.
-3. **Live Horizon Counterparty Intelligence (`src/horizon-intel.mjs`):** Checks every destination `G...` account on Horizon for existence (`RECIPIENT_UNFUNDED`), Circle USDC trustline readiness (`RECIPIENT_MISSING_USDC_TRUSTLINE` — prevents `op_no_trust`), multisig signers, `home_domain`, and `auth_clawback_enabled`.
-4. **Native x402 Payment & Policy Firewall:** Verifies official Circle USDC SAC contract IDs (`CBIEL...DAMA` testnet / `CCW67...MI75` pubnet) and enforces caller-supplied policies (`expectedPayTo`, `maxAmountUsdc`, `maxFeeXlm`, `allowedDestinations`, `allowedContracts`, `forbidOps`, `requireMaxTimeSeconds`) against **both** static XDR operations and live simulated transfers.
+1. **Live Soroban RPC Simulation (`src/simulate-soroban.mjs`):** Executes Soroban XDRs via `simulateTransaction` on Soroban RPC (testnet: Stellar Foundation endpoint; pubnet: a third-party provider by default, override per network with `SOROBAN_RPC_URL_TESTNET` / `SOROBAN_RPC_URL_PUBNET`), decodes `DiagnosticEvent` transfer / mint / burn / clawback / approve events from known SACs or policy-allowed token contracts (other contracts' events are reported as unverified and excluded from amounts), flags `SIMULATION_REVERTED`, flags `HIDDEN_ASSET_DRAIN` (secret inner-contract transfers out of the transaction, operation, or fee source accounts), and reports `latestLedger` + `minResourceFee`. If simulation is unavailable or skipped for a Soroban envelope, the verdict fails closed (`do_not_sign` / `review_required`), never `safe_to_sign`.
+2. **Predicted Balance Changes (`balanceChanges[]`):** Blowfish-style per-address asset deltas synthesized from live Soroban VM events and classic operations, including the transaction fee, path payments (worst-case send amount), claimable balances, offers, and liquidity-pool operations. When an operation cannot be fully reflected (account merge balance, pool asset composition, claim amounts, unverified events), the report sets `balanceChangesPartial: true` and lists `balanceChangesUnreflected`.
+3. **Live Horizon Counterparty Intelligence (`src/horizon-intel.mjs`):** Checks destination, claimant, spender, and clawback-target accounts on Horizon (muxed `M...` normalized to the base account; up to 25 accounts, truncation is flagged, never silent) for existence (`RECIPIENT_UNFUNDED`), Circle USDC trustline readiness including issuer authorization and limit headroom, multisig signers, `home_domain`, and `auth_clawback_enabled`. Horizon unavailability is a finding, not a silent pass.
+4. **Native x402 Payment & Policy Firewall:** Verifies official Circle USDC SAC contract IDs (`CBIEL...DAMA` testnet / `CCW67...MI75` pubnet) and enforces caller-supplied policies (`expectedPayTo`, `maxAmountUsdc`, `maxFeeXlm`, `allowedDestinations`, `allowedContracts`, `forbidOps`, `requireMaxTimeSeconds`) against static XDR operations (including claimable balances, DEX offers, path-payment worst-case amounts, and Soroban auth entries), and live simulated transfers. Unknown request or policy fields are rejected with HTTP `400` instead of being silently ignored, and operation types Tilik does not model fail closed (`UNMODELED_OPERATION`). The verdict is only valid for the `targetNetwork` it was computed on.
 5. **Interactive Web Playground (`GET /`):** Browsers get an interactive Blowfish-style dark security console with 4 one-click live testnet scenarios plus a live HTTP `402` challenge prober; API clients / AI agents requesting `Accept: application/json` (or `GET /agent.json`, `GET /openapi.json`) receive machine-readable discovery documents.
 6. **Strict X402-11 Compliance:** Invalid XDRs or policies return HTTP `400`, and failed `requireLiveSimulation: true` calls return HTTP `502` — `@x402/express` never settles any response `>= 400`.
 
@@ -76,7 +76,9 @@ Agent signs ONLY if recommendation === "safe_to_sign"
 
 | Code | Severity | Source | Trigger |
 | --- | --- | --- | --- |
-| `HIDDEN_ASSET_DRAIN` | critical | Soroban VM | Inner contract transfers/burns funds from source not visible in top-level XDR args |
+| `HIDDEN_ASSET_DRAIN` | critical | Soroban VM | Inner contract transfers/burns funds from a protected account (tx/operation/fee source) not visible in top-level XDR args |
+| `UNMODELED_OPERATION` / `AUTH_INVOCATION_MISMATCH` | critical | Static XDR | Operation type not modeled, or a Soroban auth entry authorizing something other than the top-level invocation |
+| `SIMULATION_UNAVAILABLE` | high | Soroban RPC | Live simulation failed for a Soroban envelope; verdict fails closed |
 | `ACCOUNT_MERGE` | critical | Static XDR | Merges and deletes source account |
 | `MASTER_WEIGHT_ZERO` | critical | Static XDR | Sets `masterWeight = 0` (permanent lockout) |
 | `SIMULATION_REVERTED` | high | Soroban VM | `simulateTransaction` failed — transaction will revert on-chain |
@@ -88,7 +90,7 @@ Agent signs ONLY if recommendation === "safe_to_sign"
 | `EXPIRED_TIMEBOUNDS` | high | Static XDR | `maxTime` is already in the past |
 | `TOKEN_APPROVAL_GRANTED` | medium/high | Soroban VM | Emits SEP-41 `approve()` allowance event |
 | `COUNTERPARTY_CLAWBACK_ENABLED` | medium | Horizon | Counterparty account has `auth_clawback_enabled` |
-| `FOOTPRINT_RESTORE_REQUIRED` | medium | Soroban VM | Archived contract footprint needs restoration |
+| `FOOTPRINT_RESTORE_REQUIRED` | medium | Soroban VM | Archived contract footprint needs restoration (at least `review_required`) |
 | `UNBOUNDED_TIMEBOUNDS` / `HIGH_FEE` | medium | Static XDR | No replay expiration or unusually high fee |
 
 ---
@@ -134,6 +136,13 @@ npx -y @wasit-dev/cli@0.8.0 run --read-only --env mainnet 2>&1 | tee mainnet-rea
 ```
 
 ---
+
+## Trust Assumptions & Limits
+
+- Simulation and counterparty results trust the configured Soroban RPC and Horizon providers. A compromised provider can lie; run your own or pin a provider you trust (`SOROBAN_RPC_URL_TESTNET` / `SOROBAN_RPC_URL_PUBNET`, `HORIZON_URL_TESTNET` / `HORIZON_URL_PUBNET`).
+- Request limits: XDR up to 24,000 base64 characters, JSON body up to 32 KB, per-IP rate limits, and a cap on concurrent live audits. The free demo only runs built-in presets and caches results briefly.
+- `balanceChanges` can be partial; always check `balanceChangesPartial` before acting on it.
+- Tilik is a pre-sign check, not a guarantee: only sign on `safe_to_sign`, and treat `review_required` as "do not sign automatically".
 
 ## Roadmap (Instawards / SCF Build Award)
 

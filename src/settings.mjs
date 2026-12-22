@@ -73,7 +73,7 @@ export function payToFor(config, network) {
     if (payTo === PLACEHOLDER_PAY_TO) {
       throw new SettingsError(
         `wasit.config.json: environments.${name}.pinned.payTo is still the template's placeholder. ` +
-          "Put your own receiving address there (an account with the USDC trustline on this network). See README, step 2.",
+          "Put your own receiving address there (an account with the USDC trustline on this network).",
       );
     }
   }

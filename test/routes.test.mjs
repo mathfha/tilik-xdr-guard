@@ -67,7 +67,7 @@ function buildSacTransferXdr({ contractId, to, amountBaseUnits, maxTime = 189345
     nativeToScVal(BigInt(amountBaseUnits), { type: "i128" }),
   );
   return new TransactionBuilder(new Account(SAMPLE_SRC, "102"), {
-    fee: "1000",
+    fee: "100000",
     networkPassphrase: Networks.TESTNET,
     timebounds: { minTime: 0, maxTime },
   })
@@ -80,7 +80,7 @@ function buildInnocentClaimCallXdr() {
   const contract = new Contract(FAKE_TOKEN_CONTRACT);
   const op = contract.call("claim_airdrop", new Address(SAMPLE_SRC).toScVal());
   return new TransactionBuilder(new Account(SAMPLE_SRC, "103"), {
-    fee: "1000",
+    fee: "100000",
     networkPassphrase: Networks.TESTNET,
     timebounds: { minTime: 0, maxTime: 1893456000 },
   })
@@ -268,8 +268,10 @@ test("live Soroban simulation decodes SAC transfer events into predicted balance
       const data = await response.json();
       assert.equal(data.simulation.status, "simulated");
       assert.equal(data.simulation.latestLedger, 6368000);
-      assert.equal(data.balanceChanges[0].delta, "-0.0100000");
-      assert.equal(data.balanceChanges[0].source, "soroban_simulation");
+      const usdcDelta = data.balanceChanges.find((c) => c.asset === "USDC" && c.address === SAMPLE_SRC);
+      assert.equal(usdcDelta.delta, "-0.0100000");
+      assert.equal(usdcDelta.source, "soroban_simulation");
+      assert.ok(data.balanceChanges.some((c) => c.asset === "XLM" && c.source === "fee"));
       assert.equal(data.recommendation, "safe_to_sign");
       assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
     },
@@ -436,7 +438,7 @@ const refused = [
   ["a negative policy.maxAmountUsdc", JSON.stringify({ xdr: VALID_XDR, policy: { maxAmountUsdc: -1 } }), "application/json", 400],
   ["a non-boolean simulate flag", JSON.stringify({ xdr: VALID_XDR, simulate: "yes" }), "application/json", 400],
   ["a body that is not JSON", "{not json", "application/json", 400],
-  ["a body over 16 KB", JSON.stringify({ xdr: "A".repeat(17 * 1024) }), "application/json", 413],
+  ["a body over 32 KB", JSON.stringify({ xdr: "A".repeat(33 * 1024) }), "application/json", 413],
   ["a body that is not sent as JSON", "xdr=AAAA", "application/x-www-form-urlencoded", 400],
 ];
 for (const [what, body, contentType, status] of refused) {
