@@ -72,6 +72,8 @@ test("the workflow keeps every key in its place, and every action is pinned to a
     assert.match(use, /github\.event_name != 'pull_request' && secrets\.WASIT_TESTNET_PAYER/, `gated: ${use.trim()}`);
   }
   assert.doesNotMatch(jobs["mainnet-read-only"] + jobs["mainnet-paid"] + jobs["offline-tests"], /WASIT_TESTNET_PAYER/);
+  assert.equal(workflow.match(/secrets\.OZ_TESTNET_API_KEY/g)?.length, 1);
+  assert.match(jobs.testnet, /OZ_API_KEY:.*github\.event_name != 'pull_request' && secrets\.OZ_TESTNET_API_KEY/);
   assert.match(jobs["testnet-deployed"], /^\s{4}if:.*github\.event_name == 'workflow_dispatch'.*inputs\.run == 'testnet-deployed'.*github\.ref == 'refs\/heads\/main'/m);
   assert.match(jobs["testnet-deployed"], /STELLAR_PRIVATE_KEY:.*secrets\.WASIT_TESTNET_PAYER/);
   assert.doesNotMatch(jobs["offline-tests"], /secrets\./);
@@ -84,7 +86,7 @@ test("the workflow keeps every key in its place, and every action is pinned to a
 
   // No other secret.
   const secrets = new Set(workflow.match(/secrets\.[A-Z0-9_]+/g));
-  assert.deepEqual([...secrets].sort(), ["secrets.OZ_MAINNET_API_KEY", "secrets.WASIT_MAINNET_PAYER_SECRET", "secrets.WASIT_TESTNET_PAYER"]);
+  assert.deepEqual([...secrets].sort(), ["secrets.OZ_MAINNET_API_KEY", "secrets.OZ_TESTNET_API_KEY", "secrets.WASIT_MAINNET_PAYER_SECRET", "secrets.WASIT_TESTNET_PAYER"]);
 
   assert.match(workflow, /npm ci --ignore-scripts/);
   for (const [name, job] of Object.entries(jobs)) assert.match(job, /timeout-minutes:/, `${name} has a timeout`);
