@@ -1,4 +1,4 @@
-// Tilik v2 seller routes: free workbench & discovery (/, /agent.json, /health, /openapi.json)
+// Tilik v2 seller routes: free workbench & discovery (/, /agent.json, /health, /openapi.json, /llms.txt)
 // and paid pre-sign firewall (POST /audit-xdr).
 //
 // Invalid requests answer 400 AFTER the payment middleware verifies payment; @x402/express never
@@ -98,8 +98,32 @@ export function createRoutes({
     payTo,
     price: PRICE,
     endpoint: `POST ${ROUTE}`,
-    discovery: { openapi: "/openapi.json", agentCard: "/agent.json", health: "/health" },
+    discovery: { openapi: "/openapi.json", agentCard: "/agent.json", llmsTxt: "/llms.txt", health: "/health" },
   };
+  const llmsTxt = [
+    "# Tilik v2 (tilik-xdr-guard)",
+    "",
+    "> Blowfish-style live Soroban VM simulator and pre-sign XDR firewall for AI agents on Stellar ($0.01 USDC over x402).",
+    "",
+    "## Paid Endpoint",
+    `- POST ${ROUTE}: ${PRICE} USDC (${network}, exact scheme, x402 v2)`,
+    `- Asset: ${USDC_SAC[network]}`,
+    `- PayTo: ${payTo}`,
+    `- Timeout: ${LIFETIME_SECONDS}s`,
+    "",
+    "## Free Discovery Endpoints",
+    "- GET / (HTML playground for browsers, JSON agent card for API clients)",
+    "- GET /agent.json (machine-readable agent card)",
+    "- GET /openapi.json (OpenAPI 3.1.0 with x-payment-info)",
+    "- GET /llms.txt (this summary)",
+    "- GET /health (readiness check)",
+    "",
+    "## Request & Safety Rule",
+    '- Body: {"xdr":"<base64 TransactionEnvelope>","targetNetwork":"testnet|pubnet","simulate":true,"policy":{...}}',
+    "- Invalid XDRs or unknown fields return HTTP 400 and are never settled (Wasit X402-11).",
+    '- Autonomous agents should sign only when recommendation === "safe_to_sign".',
+    "",
+  ].join("\n");
 
   // Content-negotiated root: browsers get the interactive playground; API clients & AI agents get JSON discovery.
   router.get("/", (req, res) => {
@@ -112,6 +136,9 @@ export function createRoutes({
 
   // Always-JSON agent discovery card
   router.get("/agent.json", (_req, res) => res.json(agentCard));
+
+  // Free: plain-text service summary for LLM and coding agents.
+  router.get("/llms.txt", (_req, res) => res.type("text/plain; charset=utf-8").send(llmsTxt));
 
   // Free: Wasit waits for this address before a run (service.ready in wasit.config.json).
   router.get("/health", (_req, res) => res.json({ ok: true, network }));

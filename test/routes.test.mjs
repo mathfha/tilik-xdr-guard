@@ -485,7 +485,17 @@ test("free workbench (HTML) and JSON discovery (/, /agent.json, /health, /openap
 
     const agentCard = await fetch(`${base}/agent.json`);
     assert.equal(agentCard.status, 200);
-    assert.equal((await agentCard.json()).version, "2.0.0");
+    const agentJson = await agentCard.json();
+    assert.equal(agentJson.version, "2.0.0");
+    assert.equal(agentJson.discovery.llmsTxt, "/llms.txt");
+
+    const llmsRes = await fetch(`${base}/llms.txt`);
+    assert.equal(llmsRes.status, 200);
+    assert.match(llmsRes.headers.get("content-type") ?? "", /^text\/plain/i);
+    const llmsBody = await llmsRes.text();
+    assert.match(llmsBody, /POST \/audit-xdr/);
+    assert.ok(llmsBody.includes(payTo));
+    assert.match(llmsBody, /safe_to_sign/);
 
     const specRes = await fetch(`${base}/openapi.json`);
     assert.equal(specRes.status, 200);
