@@ -61,7 +61,7 @@ Agent signs ONLY if recommendation === "safe_to_sign"
   "simulate": true,
   "requireLiveSimulation": false,
   "policy": {
-    "expectedPayTo": "GD22JNF74I5CBUHMIBGCBPEXT7F2PBBOGO2TBXIKRECONCX23ZIOXLSI",
+    "expectedPayTo": "GDQUVW25RTNSHI7XMJQFFQIWZD7NKKUBARUQV375BDCK7VNMAGHWYJ5I",
     "maxAmountUsdc": 0.05,
     "maxFeeXlm": 0.01,
     "allowedContracts": ["CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"],
@@ -145,7 +145,7 @@ npx -y @wasit-dev/cli@0.8.0 run --read-only --env mainnet 2>&1 | tee mainnet-rea
 
 ## Roadmap (Instawards / SCF Build Award)
 
-- **Varial Wallet & Browser Extension Snap-in:** Surface Tilik's live Soroban balance-diff card directly inside Stellar wallets.
+- **Freighter Wallet & Browser Extension Snap-in:** Surface Tilik's live Soroban balance-diff card directly inside Stellar wallets.
 - **MCP Server (`@tilik/mcp`):** Drop-in Model Context Protocol guard for Claude, Gemini, and autonomous trading/payment agents.
 - **SEP-1 `stellar.toml` & Known-Scam Registry:** Cross-check `home_domain` asset issuers and community-reported malicious Soroban contracts.
 - **MPP Session Mode:** High-frequency payment channel mode for DeFi agents auditing hundreds of XDRs per minute.
