@@ -4,45 +4,26 @@
 // wasit.config.json (pinned.payTo of the environment on that network), so the seller and Wasit always agree.
 // The facilitator is OpenZeppelin's Built on Stellar facilitator when OZ_API_KEY is set; it pays the network fee,
 // so this server holds no Stellar secret key. On testnet without a key, the public x402.org facilitator is used.
-import fs from "node:fs";
-import express from "express";
-import { HTTPFacilitatorClient } from "@x402/core/server";
-import { LIFETIME_SECONDS, PRICE, ROUTE, createRoutes } from "./src/routes.mjs";
-import { SettingsError, chooseFacilitator, payToFor, readListen, readNetwork, readTrustProxy } from "./src/settings.mjs";
+import { createSellerContext } from "./src/app.mjs";
+import { LIFETIME_SECONDS, PRICE, ROUTE } from "./src/routes.mjs";
+import { SettingsError, readListen } from "./src/settings.mjs";
 
 function stop(message) {
   console.error(`seller: ${message}`);
   process.exit(2);
 }
 
-let network, facilitator, payTo, environmentName, listen, trustProxy;
+let ctx, listen;
 try {
-  network = readNetwork(process.env);
-  facilitator = chooseFacilitator(network, process.env.OZ_API_KEY);
-  // Removed from process.env so nothing this code starts inherits it. The operating system still shows the
-  // environment the process was started with to the same user (and so does the npm process that started it).
-  delete process.env.OZ_API_KEY;
-  const config = JSON.parse(fs.readFileSync(new URL("./wasit.config.json", import.meta.url), "utf8"));
-  ({ payTo, environment: environmentName } = payToFor(config, network));
-  listen = readListen(process.env, network);
-  trustProxy = readTrustProxy(process.env);
+  ctx = createSellerContext(process.env, new URL("./wasit.config.json", import.meta.url));
+  listen = readListen(process.env, ctx.network);
 } catch (error) {
   if (error instanceof SettingsError) stop(error.message);
   if (error instanceof SyntaxError) stop("wasit.config.json is not valid JSON.");
   throw error;
 }
 
-const facilitatorClient = new HTTPFacilitatorClient({
-  url: facilitator.url,
-  ...(facilitator.apiKey === undefined
-    ? {}
-    : {
-        createAuthHeaders: async () => {
-          const header = { Authorization: `Bearer ${facilitator.apiKey}` };
-          return { verify: header, settle: header, supported: header };
-        },
-      }),
-});
+const { app, facilitator, facilitatorClient, network, payTo, environmentName } = ctx;
 
 // Before listening: the facilitator must answer with this key and list this network.
 let supported;
@@ -62,10 +43,6 @@ console.log(
     `fees sponsored: ${kind.extra?.areFeesSponsored === true ? "yes" : "no"}`,
 );
 
-const app = express();
-app.disable("x-powered-by");
-app.set("trust proxy", trustProxy);
-app.use(createRoutes({ facilitatorClient, network, payTo }));
 if (listen.host === "0.0.0.0") {
   console.log("seller: HOST=0.0.0.0 exposes this server on all interfaces; put it behind TLS/a reverse proxy in production.");
 }

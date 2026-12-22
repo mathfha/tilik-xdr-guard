@@ -106,12 +106,12 @@ export function readListen(env, network = "stellar:testnet") {
 
 /**
  * TRUST_PROXY: Express `trust proxy` hop count. Defaults to false outside a reverse proxy so
- * clients cannot spoof X-Forwarded-For to bypass rate limits; defaults to 1 when NETLIFY is set
- * or when TRUST_PROXY is explicitly configured.
+ * clients cannot spoof X-Forwarded-For to bypass rate limits; defaults to 1 when NETLIFY or
+ * VERCEL is set, or when TRUST_PROXY is explicitly configured.
  */
 export function readTrustProxy(env) {
   const raw = String(env.TRUST_PROXY ?? "").trim().toLowerCase();
-  if (raw === "") return String(env.NETLIFY ?? "").trim() ? 1 : false;
+  if (raw === "") return String(env.NETLIFY ?? env.VERCEL ?? "").trim() ? 1 : false;
   if (raw === "true") return 1;
   if (raw === "0" || raw === "false" || raw === "off") return false;
   const hops = Number(raw);

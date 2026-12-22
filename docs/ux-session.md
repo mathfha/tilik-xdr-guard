@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-22 (UTC)
 - **Project:** [mathfha/tilik-xdr-guard](https://github.com/mathfha/tilik-xdr-guard) (`POST /audit-xdr`, `$0.01` USDC over x402)
+- **Live Service (Stellar Testnet):** https://tilik-xdr-guard.vercel.app
 - **Wasit CLI Version:** `@wasit-dev/cli@0.8.0`
 - **Wasit Action Commit:** `45e6802ae7856a691fa625a2aa4ba8c8ce7534d1`
 - **Video Walkthrough & UX Session Recording:** https://youtu.be/FmPshlu34DY (3m 13s, Unlisted, no secrets shown)

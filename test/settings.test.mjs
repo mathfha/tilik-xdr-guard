@@ -106,10 +106,11 @@ test("PORT defaults to 4413 on testnet and 4414 on mainnet; HOST to 127.0.0.1 (0
   for (const bad of ["0", "70000", "abc", "1.5"]) assert.throws(() => readListen({ PORT: bad }), SettingsError);
 });
 
-test("TRUST_PROXY defaults to false locally, 1 on Netlify, allows explicit hop counts, and rejects bad values", () => {
+test("TRUST_PROXY defaults to false locally, 1 on Netlify/Vercel, allows explicit hop counts, and rejects bad values", () => {
   assert.equal(readTrustProxy({}), false);
   assert.equal(readTrustProxy({ TRUST_PROXY: "" }), false);
   assert.equal(readTrustProxy({ NETLIFY: "true" }), 1);
+  assert.equal(readTrustProxy({ VERCEL: "1" }), 1);
   assert.equal(readTrustProxy({ NETLIFY: "true", TRUST_PROXY: "0" }), false);
   assert.equal(readTrustProxy({ TRUST_PROXY: "true" }), 1);
   assert.equal(readTrustProxy({ TRUST_PROXY: "2" }), 2);
