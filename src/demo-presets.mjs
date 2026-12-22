@@ -23,19 +23,19 @@ export const DEMO_PRESETS = [
     id: "safe-x402",
     title: "Valid $0.01 x402 USDC Payment",
     tag: "SAFE",
-    summary: "Real Soroban USDC SAC transfer on Stellar testnet simulated live against Soroban RPC & Horizon.",
+    summary: "Official Soroban USDC SAC transfer verified through Soroban RPC simulation and Horizon.",
   },
   {
     id: "overdraft-revert",
     title: "Failing Soroban Transfer (Reverts On-Chain)",
     tag: "REVERT",
-    summary: "Attempts to transfer 500,000 USDC so live Soroban RPC catches the revert and policy cap before signing.",
+    summary: "Attempts to transfer 500,000 USDC so Soroban RPC catches the revert and policy cap before signing.",
   },
   {
     id: "fake-token-policy",
     title: "Non-USDC Token + Wrong Recipient Trap",
     tag: "BLOCKED",
-    summary: "Non-USDC token contract (native XLM SAC) + unexpected payTo address + unfunded recipient caught by firewall.",
+    summary: "Non-USDC token contract (native XLM SAC), unexpected payTo address, and unfunded recipient blocked by policy.",
   },
   {
     id: "account-merge-trap",

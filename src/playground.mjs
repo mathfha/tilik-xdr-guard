@@ -12,8 +12,6 @@ function escapeHtml(value) {
 
 export function renderPlaygroundHtml({ network, payTo, price, route }) {
   const presetsJson = JSON.stringify(DEMO_PRESETS).replace(/</g, "\\u003c");
-  const safeNet = escapeHtml(network);
-  const shortNet = escapeHtml(String(network).replace(/^stellar:/, ""));
   const safePayTo = escapeHtml(payTo);
   const safePrice = escapeHtml(price);
   const safeRoute = escapeHtml(route);
@@ -145,13 +143,6 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       white-space: nowrap;
     }
     .wordmark-dot { color: var(--cobalt-text); }
-    .version-tag {
-      font-family: var(--mono);
-      font-size: 0.75rem;
-      color: var(--ink-muted);
-      white-space: nowrap;
-    }
-    .net-short { display: none; }
 
     .nav-links {
       display: flex;
@@ -850,8 +841,6 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     @media (max-width: 720px) {
       .nav-links, .desktop-cta { display: none; }
       .mobile-nav { display: block; }
-      .net-long { display: none; }
-      .net-short { display: inline; }
       .preset-grid, .steps-grid { grid-template-columns: minmax(0, 1fr); }
       .metric-counters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .hero-actions .btn { flex: 1 1 150px; }
@@ -865,14 +854,13 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
     <div class="topbar-inner">
       <div class="brand">
         <a class="wordmark" href="#workbench">Tilik<span class="wordmark-dot">.</span></a>
-        <span class="version-tag"><span class="net-long">${safeNet} · ${safePrice}</span><span class="net-short">${shortNet}</span></span>
       </div>
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#workbench">Workbench</a>
+        <a href="#protocol">Protocol</a>
         <a href="#scenarios">Scenarios</a>
         <a href="#dossier">Dossier</a>
-        <a href="#probe">402 Probe</a>
         <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a>
       </nav>
 
@@ -883,9 +871,10 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
           <summary aria-label="Open navigation menu">Menu</summary>
           <div class="mobile-drawer">
             <a href="#workbench">Workbench</a>
+            <a href="#protocol">Protocol</a>
             <a href="#scenarios">Scenarios</a>
-            <a href="#dossier">Full Dossier</a>
-            <a href="#probe">402 Probe</a>
+            <a href="#dossier">Dossier</a>
+            <a href="#probe">Probe ${safeRoute}</a>
             <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI spec</a>
             <a href="https://github.com/mathfha/tilik-xdr-guard" target="_blank" rel="noopener">GitHub repo</a>
           </div>
@@ -905,20 +894,20 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       <p class="hero-kicker">Stellar x402 Pre-Sign Firewall</p>
       <h1 id="page-title">Inspect, simulate, and guard every Stellar transaction</h1>
       <div class="hero-actions">
-        <a class="btn btn-cobalt" href="#scenarios">Run live audit</a>
+        <a class="btn btn-cobalt" href="#scenarios">Run audit</a>
         <a class="btn" href="#probe">Request 402 quote</a>
       </div>
     </section>
 
-    <section class="container featured-split" aria-label="Featured live transaction audit" aria-live="polite">
+    <section class="container featured-split" aria-label="Featured transaction audit" aria-live="polite">
       <div class="verdict-canvas neutral" id="verdictCanvas">
         <div class="canvas-top">
           <span class="canvas-seal" id="canvasSeal">LOADING SIMULATION</span>
-          <span class="canvas-ledger" id="canvasLedger">${safeNet}</span>
+          <span class="canvas-ledger" id="canvasLedger">Soroban RPC</span>
         </div>
         <div class="canvas-center">
           <div class="canvas-hero-num" id="canvasHeroNum">Contacting Soroban RPC...</div>
-          <p class="canvas-sub" id="canvasSub">Simulating the initial testnet preset against Soroban RPC and Stellar Horizon.</p>
+          <p class="canvas-sub" id="canvasSub">Simulating the selected transaction against Soroban RPC and Stellar Horizon.</p>
           <div class="flow-diagram" id="canvasFlow">
             <div class="flow-row"><span class="flow-k">Endpoint</span><span class="flow-v">POST ${safeRoute}</span></div>
             <div class="flow-row"><span class="flow-k">Settlement</span><span class="flow-v">${safePrice} USDC (x402 exact)</span></div>
@@ -936,7 +925,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
           <div class="preset-meta">
             <div class="status-avatar cobalt" id="panelAvatar">XDR</div>
             <div>
-              <div class="meta-kicker">Active Testnet Preset</div>
+              <div class="meta-kicker">Active Scenario</div>
               <div class="meta-name" id="panelPresetId">safe-x402</div>
             </div>
           </div>
@@ -948,7 +937,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
 
         <div>
           <h2 class="panel-title" id="panelTitle">Valid $0.01 x402 USDC Payment</h2>
-          <p class="panel-subtitle" id="panelSubtitle">Simulated live on ${safeNet} via Soroban RPC and Horizon</p>
+          <p class="panel-subtitle" id="panelSubtitle">Simulated via Soroban RPC and Horizon</p>
         </div>
 
         <div class="metric-card">
@@ -977,7 +966,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
         </div>
 
         <div class="stack-actions">
-          <button class="btn btn-cobalt" id="rerunBtn" type="button">Re-run live simulation</button>
+          <button class="btn btn-cobalt" id="rerunBtn" type="button">Re-run simulation</button>
           <a class="btn btn-soft" href="#dossier">Inspect full dossier and JSON</a>
         </div>
         <p class="panel-footnote">Invalid XDR or policy payloads return HTTP 400 and are never settled on-chain.</p>
@@ -1004,11 +993,11 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
           <div class="step-item">
             <div class="tile-icon tile-rose">402</div>
             <h3>Receive 402 quote</h3>
-            <p>Tilik returns the x402 v2 challenge quoting ${safePrice} USDC on ${safeNet} and the pinned <code>payTo</code> recipient.</p>
+            <p>Tilik returns an x402 v2 challenge quoting ${safePrice} USDC and the pinned <code>payTo</code> recipient.</p>
           </div>
           <div class="step-item">
             <div class="tile-icon tile-mint">VM</div>
-            <h3>Live Soroban and Horizon</h3>
+            <h3>Soroban and Horizon</h3>
             <p>Simulates contract calls on Soroban RPC for reverts and hidden drains, and checks recipients on Horizon.</p>
           </div>
           <div class="step-item">
@@ -1024,12 +1013,12 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       <div class="container">
         <div class="band-head">
           <div>
-            <h2 class="sec-h2" id="scenarios-heading" style="margin-bottom:4px">Live Testnet Scenarios</h2>
-            <p class="sec-desc" style="margin:0">Pick any transaction preset to execute live Soroban RPC simulation and Horizon checks.</p>
+            <h2 class="sec-h2" id="scenarios-heading" style="margin-bottom:4px">Transaction Scenarios</h2>
+            <p class="sec-desc" style="margin:0">Select a scenario to inspect decoded operations, Soroban simulation, and Horizon checks.</p>
           </div>
           <button class="btn" id="clearBtn" type="button">Clear dossier</button>
         </div>
-        <div class="preset-grid" id="presetGrid" role="group" aria-label="Testnet audit presets"></div>
+        <div class="preset-grid" id="presetGrid" role="group" aria-label="Transaction audit scenarios"></div>
       </div>
     </section>
 
@@ -1049,14 +1038,14 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
 
           <div id="dossierBody" style="margin-top:18px">
             <div class="state-box">
-              <h3>Loading live audit dossier</h3>
-              <p>Fetching Soroban RPC simulation and Horizon counterparty data for the active preset.</p>
+              <h3>Loading audit dossier</h3>
+              <p>Fetching Soroban RPC simulation and Horizon counterparty data.</p>
             </div>
           </div>
 
           <div class="code-box hidden" id="rawJsonBox">
             <div class="code-bar">
-              <span>Live JSON response</span>
+              <span>JSON response</span>
               <span id="rawStatus">Ready</span>
             </div>
             <pre class="code-pre" id="rawJsonPre"></pre>
@@ -1064,8 +1053,8 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
         </div>
 
         <div class="probe-card" id="probe" aria-labelledby="probe-heading">
-          <h2 class="sec-h2" id="probe-heading" style="margin-bottom:4px;font-size:1.35rem">Live HTTP 402 Challenge Probe</h2>
-          <p class="sec-desc" style="margin:0;font-size:0.88rem">Custom XDR audits run through the paid x402 route. Send an unpaid probe to inspect the live <code>payment-required</code> header.</p>
+          <h2 class="sec-h2" id="probe-heading" style="margin-bottom:4px;font-size:1.35rem">HTTP 402 Challenge Probe</h2>
+          <p class="sec-desc" style="margin:0;font-size:0.88rem">Custom XDR audits run through the paid x402 route. Send an unpaid request to inspect the <code>payment-required</code> header.</p>
 
           <div class="probe-grid">
             <div>
@@ -1079,10 +1068,10 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
 
             <div class="code-box" style="margin-top:0;background:var(--card)">
               <div class="code-bar">
-                <span id="probeState">Waiting for probe</span>
+                <span id="probeState">Waiting for request</span>
                 <button class="btn" id="copyProbeBtn" type="button" style="min-height:44px;padding:0 12px;font-size:0.8rem" disabled>Copy quote</button>
               </div>
-              <pre class="code-pre" id="probeOut">Click "Request HTTP 402 quote" to call POST ${safeRoute} without a payment-signature header and decode the live x402 v2 quote.</pre>
+              <pre class="code-pre" id="probeOut">Click "Request HTTP 402 quote" to call POST ${safeRoute} without a payment-signature header and inspect the x402 v2 quote.</pre>
             </div>
           </div>
         </div>
@@ -1093,8 +1082,8 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
   <footer>
     <div class="container footer-inner">
       <div class="footer-meta">
-        <div><strong>Tilik.</strong> Pre-sign Stellar and Soroban transaction firewall over x402. Demo presets run live against Stellar testnet.</div>
-        <div class="mono" style="font-size:0.76rem;word-break:break-all">payTo ${safePayTo} | ${safeNet} | ${safePrice} USDC</div>
+        <div><strong>Tilik.</strong> Pre-sign Stellar and Soroban transaction firewall over x402.</div>
+        <div class="mono" style="font-size:0.76rem;word-break:break-all">payTo ${safePayTo} | ${safePrice} USDC</div>
       </div>
       <div class="footer-links">
         <a href="/agent.json" target="_blank" rel="noopener">Agent card</a>
@@ -1249,9 +1238,9 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
 
       verdictCanvas.className = "verdict-canvas neutral";
       canvasSeal.textContent = "NO AUDIT LOADED";
-      canvasLedger.textContent = "stellar:testnet";
+      canvasLedger.textContent = "Soroban RPC";
       canvasHeroNum.textContent = "Select a scenario";
-      canvasSub.textContent = "Pick one of the four live testnet presets below to run Soroban RPC simulation and Horizon checks.";
+      canvasSub.textContent = "Pick a transaction scenario below to run Soroban RPC simulation and Horizon checks.";
       canvasFlow.innerHTML = '<div class="flow-row"><span class="flow-k">Status</span><span class="flow-v">Idle</span></div>';
       canvasFoot.innerHTML = '<span>Ready to simulate</span><span>POST ' + esc(PAID_ROUTE) + '</span>';
 
@@ -1268,7 +1257,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       dossierSub.textContent = "No active dossier.";
       dossierBody.innerHTML =
         '<div class="state-box"><h3>No audit dossier loaded</h3>' +
-        '<p>Select one of the four live testnet presets in the Scenarios section above to inspect decoded operations, simulated balance movements, and Horizon readiness.</p></div>';
+        '<p>Select a transaction scenario above to inspect decoded operations, predicted asset movements, and Horizon readiness.</p></div>';
     }
 
     function renderErrorState(presetId, message) {
@@ -1283,10 +1272,10 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       verdictCanvas.className = "verdict-canvas do_not_sign";
       canvasSeal.textContent = "REQUEST FAILED";
       canvasHeroNum.textContent = "Simulation unreachable";
-      canvasSub.textContent = cleanMsg + ". Click Re-run live simulation to retry.";
+      canvasSub.textContent = cleanMsg + ". Click Re-run simulation to retry.";
       dossierBody.innerHTML =
         '<div class="state-box" role="alert"><h3>Simulation request failed</h3>' +
-        '<p>Could not complete the live check for <code>' + esc(presetId) + '</code>: ' + esc(cleanMsg) + '. Use "Re-run live simulation" above to try again.</p></div>';
+        '<p>Could not complete the check for <code>' + esc(presetId) + '</code>: ' + esc(cleanMsg) + '. Use "Re-run simulation" above to try again.</p></div>';
     }
 
     function renderReport(data, presetId) {
@@ -1350,7 +1339,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       panelAvatar.textContent = rec === "safe_to_sign" ? "SAFE" : rec === "review_required" ? "WARN" : "STOP";
       panelPresetId.textContent = presetId || "custom";
       panelTitle.textContent = preset ? preset.title : "Transaction Audit";
-      panelSubtitle.textContent = (data.targetNetwork || "stellar:testnet") + " · " + ops.length + " operation(s)";
+      panelSubtitle.textContent = ops.length + " operation(s) · " + (data.envelopeType || "transaction");
       metricScore.textContent = String(data.riskScore ?? 0);
       metricRisk.textContent = (data.riskLevel || "unknown") + " risk";
       metricLedger.textContent = sim.latestLedger ? String(sim.latestLedger) : "static";
@@ -1393,7 +1382,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
               ? 'XLM ' + esc(c.xlmBalance) + ', USDC trustline: ' + (c.hasUsdcTrustline ? 'yes' : 'missing') + ', signers: ' + esc(c.signersCount)
               : unavailable
                 ? 'Horizon lookup unavailable (' + esc(c.error || "timeout") + ')'
-                : 'Account does not exist on ' + esc(data.targetNetwork) + ' (unfunded)';
+                : 'Account does not exist on-chain (unfunded)';
             const bCls = active ? "safe" : unavailable ? "warn" : "danger";
             return '<tr><td class="addr-mono">' + esc(shortAddr(c.address)) + '</td><td>' + detail + '</td>' +
               '<td class="num"><span class="badge ' + bCls + '">' + esc(String(c.status || "unknown").toUpperCase()) + '</span></td></tr>';
@@ -1410,7 +1399,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
           '<div class="sub-panel"><h3>Predicted Asset Movements <span class="sub-hint">' + esc(sim.status || "skipped") + '</span></h3>' + diffsTable + '</div>' +
           '<div class="sub-panel"><h3>Findings and Policy Violations <span class="sub-hint">' + alerts.length + ' item(s)</span></h3>' + alertsHtml + '</div>' +
           '<div class="sub-panel"><h3>Decoded Operations <span class="sub-hint">' + esc(data.envelopeType || "") + '</span></h3>' + opsHtml + '</div>' +
-          '<div class="sub-panel"><h3>Horizon Counterparty Readiness <span class="sub-hint">' + esc(data.targetNetwork || "") + '</span></h3>' + cpTable + '</div>' +
+          '<div class="sub-panel"><h3>Horizon Counterparty Readiness <span class="sub-hint">' + cps.length + ' account(s)</span></h3>' + cpTable + '</div>' +
         '</div>';
     }
 
@@ -1425,12 +1414,12 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       panelPresetId.textContent = id;
       if (preset) panelTitle.textContent = preset.title;
       verdictCanvas.className = "verdict-canvas neutral";
-      canvasSeal.textContent = "SIMULATING LIVE";
+      canvasSeal.textContent = "SIMULATING";
       canvasHeroNum.textContent = "Running check...";
-      canvasSub.textContent = "Executing Soroban RPC simulateTransaction and Horizon account checks for " + id + "...";
+      canvasSub.textContent = "Executing Soroban RPC simulation and Horizon account checks for " + id + "...";
       dossierBody.innerHTML =
-        '<div class="state-box"><h3>Running live simulation</h3>' +
-        '<p>Contacting Stellar testnet Soroban RPC and Horizon for <code>' + esc(id) + '</code>...</p></div>';
+        '<div class="state-box"><h3>Running simulation</h3>' +
+        '<p>Contacting Soroban RPC and Horizon for <code>' + esc(id) + '</code>...</p></div>';
 
       try {
         const res = await fetch("/demo/audit-xdr", {
@@ -1497,7 +1486,7 @@ export function renderPlaygroundHtml({ network, payTo, price, route }) {
       probeBtn.disabled = true;
       copyProbeBtn.disabled = true;
       probeState.textContent = "Contacting " + PAID_ROUTE + "...";
-      probeOut.textContent = "Sending unpaid POST " + PAID_ROUTE + " to retrieve live x402 quote...";
+      probeOut.textContent = "Sending unpaid POST " + PAID_ROUTE + " to retrieve x402 quote...";
       try {
         const xdrVal = document.getElementById("customXdr").value.trim();
         const res = await fetch(PAID_ROUTE, {
