@@ -35,7 +35,18 @@
       "rpcUrl": "https://mainnet.sorobanrpc.com",
       "maxRunUsd": 1,
       "pinned": {
-        "payTo": "GDQUVW25RTNSHI7XMJQFFQIWZD7NKKUBARUQV375BDCK7VNMAGHWYJ5I",
+        "payTo": "GBPN7K2TN7WIH7PLGRIWEWXJNVQT24TFQ7MVQ5MYYADCUC6WOZ42UTXZ",
+        "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+      }
+    },
+    "mainnet-deployed": {
+      "baseUrl": "https://tilik-xdr-guard-mainnet.vercel.app",
+      "network": "stellar:pubnet",
+      "operatedByMe": true,
+      "rpcUrl": "https://mainnet.sorobanrpc.com",
+      "maxRunUsd": 1,
+      "pinned": {
+        "payTo": "GBPN7K2TN7WIH7PLGRIWEWXJNVQT24TFQ7MVQ5MYYADCUC6WOZ42UTXZ",
         "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
       }
     }
